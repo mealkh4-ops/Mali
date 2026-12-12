@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>سامانه مالی پایگاه</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="bg"></div>
+<header><div class="brand"><div class="logo">💳�</div><div><strong>سامانه مالی پایگاه شهدای گمنام</strong><small>سامانه مدیریت برنامه‌ها و بدهی‌ها</small></div></div><button id="logout" class="btn ghost hidden">خروج</button></header>
+<main>
+<section id="login" class="login card">
+  <div class="eyebrow">سامانه یکپارچه مالی</div><h1>خوش آمدید</h1><p class="muted">برای مشاهده اطلاعات حساب خود وارد شوید.</p>
+  <form id="loginForm"><label>شماره موبایل</label><input name="phone" inputmode="tel" placeholder="مثلاً 0912..." required>
+  <label>رمز عبور</label><input name="password" type="password" placeholder="رمز عبور" required>
+  <button class="btn primary full">ورود به سامانه</button></form><p id="loginError" class="error"></p>
+</section>
+<section id="app" class="hidden">
+  <div class="welcome"><div><div class="eyebrow">پنل کاربری</div><h1 id="hello">سلام</h1><p class="muted" id="subtitle"></p></div><div class="avatar">ب</div></div>
+  <section id="changeBox" class="card hidden"><h2>تغییر رمز عبور</h2><p class="muted">برای امنیت حساب، رمز اولیه خود را تغییر دهید.</p><form id="changeForm"><input name="password" type="password" minlength="10" placeholder="رمز جدید (حداقل ۱۰ کاراکتر)" required><button class="btn primary">ثبت رمز جدید</button></form><p id="changeError" class="error"></p></section>
+  <div id="userView" class="hidden">
+    <div class="stat"><span>مجموع بدهی شما</span><strong id="userTotal">۰</strong><small>تومان</small></div>
+    <div class="section-title"><h2>جزئیات بدهی‌ها</h2><span class="muted" id="debtCount"></span></div>
+    <div id="userDebts" class="stack"></div>
+  </div>
+  <div id="adminView" class="hidden">
+    <div class="stats"><div class="stat"><span>مجموع مانده بدهی‌ها</span><strong id="adminTotal">۰</strong><small>تومان</small></div><div class="stat"><span>تعداد افراد</span><strong id="peopleCount">۰</strong></div><div class="stat"><span>برنامه‌های فعال</span><strong id="eventCount">۰</strong></div></div>
+    <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="excel">ورود اکسل</button><button class="tab" data-tab="people">مدیریت افراد</button><button class="tab" data-tab="admins">مدیران</button><button class="tab" data-tab="logins">سابقه ورود</button></div>
+    <section id="tab-debts" class="tab-panel card"><div class="section-title"><h2>فهرست بدهکاران</h2><button id="export" class="btn secondary">خروجی اکسل</button></div><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>برنامه</th><th>مبلغ</th><th>پرداخت</th><th>مانده</th><th>عملیات</th></tr></thead><tbody id="debtRows"></tbody></table></div><h3>ابربدهکاران</h3><div id="topDebtors" class="stack compact"></div></section>
+    <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ برنامه
+      <div class="jalali-date-wrap"><input id="eventDate" type="text" placeholder="برای انتخاب تاریخ کلیک کنید" autocomplete="off" readonly required><button type="button" id="openEventCalendar" class="btn secondary" aria-label="باز کردن تقویم">📅 انتخاب تاریخ</button></div>
+      <input name="date" id="eventDateGregorian" type="hidden">
+    </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><p class="muted">حذف برنامه فقط پس از تسویه تمام بدهی‌های آن امکان‌پذیر است.</p><div id="eventList" class="stack"></div></section>
+    <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>انتخاب برنامه</label><select name="eventId" id="eventSelect" required></select><label>مبلغ بدهی (تومان)</label><input name="amount" type="number" min="0" required><label>توضیحات</label><input name="note"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
+    <section id="tab-excel" class="tab-panel card hidden"><h2>ورود اطلاعات افراد از اکسل</h2><p class="muted">فایل باید شامل ستون‌های نام و نام خانوادگی، شماره موبایل و کد ملی باشد. ردیف اول عنوان ستون‌ها باشد.</p><a class="btn secondary" href="/api/admin/template">دریافت قالب اکسل</a><form id="excelForm" class="upload"><input type="file" name="file" accept=".xlsx,.xls" required><button class="btn primary">بارگذاری و ثبت افراد</button></form><p id="excelMsg"></p></section>
+    <section id="tab-people" class="tab-panel card hidden">
+      <h2>افزودن دستی مخاطب</h2>
+      <form id="personForm" class="form-grid">
+        <label>نام و نام خانوادگی<input name="name" required></label>
+        <label>شماره موبایل<input name="phone" inputmode="tel" required></label>
+        <label>رمز اولیه ورود<input name="password" type="password" minlength="8" required></label>
+        <button class="btn primary">افزودن مخاطب</button>
+      </form>
+      <h2>فهرست افراد</h2><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>کل بدهی</th><th>پرداختی</th><th>مانده</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="peopleRows"></tbody></table></div>
+    </section>
+    <section id="tab-admins" class="tab-panel card hidden">
+      <h2>افزودن مدیر جدید</h2><p class="muted">رمز عبور مدیر باید حداقل ۱۲ کاراکتر باشد.</p>
+      <form id="adminForm" class="form-grid">
+        <label>نام مدیر<input name="name" required></label><label>شماره موبایل<input name="phone" inputmode="tel" required></label>
+        <label>رمز عبور اولیه<input name="password" type="password" minlength="12" required></label><button class="btn primary">ایجاد حساب مدیر</button>
+      </form>
+      <h2>مدیران سامانه</h2><div id="adminRows" class="stack"></div>
+    </section>
+    <section id="tab-logins" class="tab-panel card hidden">
+      <h2>آخرین زمان ورود کاربران و مدیران</h2>
+      <div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>نوع حساب</th><th>آخرین ورود</th><th>وضعیت</th></tr></thead><tbody id="loginRows"></tbody></table></div>
+    </section>
+  </div>
+</section>
+<div id="toast" class="toast"></div>
+</main><footer>بدهکاران <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
+<style>
+  #eventDate { cursor:pointer; background:#fff; }
+  .jalali-date-wrap { display:flex; gap:8px; align-items:center; }
+  .jalali-date-wrap input { flex:1; min-width:0; }
+  .jalali-picker { position:absolute; z-index:99999; display:none; width: min(320px, calc(100vw - 40px)); padding:12px; background:#fff; border:1px solid #d9e0ea; border-radius:14px; box-shadow:0 12px 35px #0002; color:#1f2937; direction:rtl; }
+  .jalali-picker.open { display:block; }
+  .jalali-picker-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+  .jalali-picker-head button { border:0; background:#f1f5f9; border-radius:8px; padding:6px 11px; cursor:pointer; }
+  .jalali-picker-title { font-weight:700; }
+  .jalali-picker-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+  .jalali-picker-grid span { font-size:12px; color:#64748b; padding:5px 0; }
+  .jalali-picker-grid button { border:0; background:transparent; border-radius:8px; padding:8px 0; cursor:pointer; color:#1f2937; }
+  .jalali-picker-grid button:hover { background:#e8f1ff; }
+  .jalali-picker-grid button.today { outline:1px solid #2563eb; }
+  .jalali-picker-grid button.selected { background:#2563eb; color:#fff; }
+  .jalali-picker-grid button:disabled { visibility:hidden; }
+</style>
+<div id="jalaliPicker" class="jalali-picker" role="dialog" aria-label="انتخاب تاریخ شمسی">
+  <div class="jalali-picker-head"><button type="button" id="jalaliPrev" aria-label="ماه قبل">❯</button><strong id="jalaliMonthTitle" class="jalali-picker-title"></strong><button type="button" id="jalaliNext" aria-label="ماه بعد">❮</button></div>
+  <div id="jalaliGrid" class="jalali-picker-grid"></div>
+</div>
+<script>
+(function () {
+  const input = document.getElementById('eventDate');
+  const hidden = document.getElementById('eventDateGregorian');
+  const popup = document.getElementById('jalaliPicker');
+  const grid = document.getElementById('jalaliGrid');
+  const title = document.getElementById('jalaliMonthTitle');
+  if (!input || !hidden || !popup || !grid || !title) return;
+
+  const fmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', { year:'numeric', month:'numeric', day:'numeric' });
+  const monthFmt = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month:'long' });
+  const weekdays = ['ش','ی','د','س','چ','پ','ج'];
+  const partsOf = d => {
+    const p = Object.fromEntries(fmt.formatToParts(d).map(x => [x.type, x.value]));
+    return { year:Number(p.year), month:Number(p.month), day:Number(p.day) };
+  };
+  const dateKey = d => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
+  const parseGregorian = value => {
+    if (!value) return null;
+    const [y,m,d] = value.split('-').map(Number);
+    return new Date(y,m-1,d,12);
+  };
+  function gregorianFirstDay(jy, jm) {
+    const guess = jy + 621;
+    const start = new Date(guess, 0, 1, 12);
+    for (let offset=-100; offset<=370; offset++) {
+      const d = new Date(start); d.setDate(start.getDate()+offset);
+      const p = partsOf(d);
+      if (p.year===jy && p.month===jm && p.day===1) return d;
+    }
+    return null;
+  }
+  let shown = partsOf(new Date());
+  let selectedKey = '';
+
+  function render() {
+    const first = gregorianFirstDay(shown.year, shown.month);
+    if (!first) { title.textContent='خطا در ساخت تقویم'; return; }
+    title.textContent = monthFmt.format(first) + ' ' + shown.year;
+    grid.innerHTML = '';
+    weekdays.forEach(w => { const el=document.createElement('span'); el.textContent=w; grid.appendChild(el); });
+    const offset = (first.getDay()+1)%7; // هفته از شنبه
+    for (let i=0; i<42; i++) {
+      const d = new Date(first); d.setDate(first.getDate()+i-offset);
+      const jp = partsOf(d);
+      const b = document.createElement('button');
+      b.type='button'; b.textContent = jp.day;
+      if (jp.month!==shown.month || jp.year!==shown.year) b.disabled=true;
+      if (dateKey(d)===dateKey(new Date())) b.classList.add('today');
+      if (dateKey(d)===selectedKey) b.classList.add('selected');
+      b.addEventListener('click', () => {
+        input.value = jp.year + '/' + String(jp.month).padStart(2,'0') + '/' + String(jp.day).padStart(2,'0');
+        hidden.value = dateKey(d);
+        selectedKey = hidden.value;
+        close();
+      });
+      grid.appendChild(b);
+    }
+  }
+  function position() {
+    const r=input.getBoundingClientRect();
+    popup.style.top=(window.scrollY+r.bottom+6)+'px';
+    popup.style.left=Math.max(12, Math.min(window.scrollX+r.left, window.scrollX+window.innerWidth-popup.offsetWidth-12))+'px';
+  }
+  function open() {
+    const chosen=parseGregorian(hidden.value);
+    shown=partsOf(chosen || new Date());
+    selectedKey=hidden.value || '';
+    render(); popup.classList.add('open'); position();
+  }
+  function close(){ popup.classList.remove('open'); }
+  document.getElementById('openEventCalendar').addEventListener('click', open);
+  input.addEventListener('click', open);
+  input.addEventListener('keydown', e => { if(e.key==='Enter' || e.key===' ') { e.preventDefault(); open(); } });
+  document.getElementById('jalaliPrev').addEventListener('click', () => { shown.month--; if(shown.month<1){shown.month=12;shown.year--;} render(); position(); });
+  document.getElementById('jalaliNext').addEventListener('click', () => { shown.month++; if(shown.month>12){shown.month=1;shown.year++;} render(); position(); });
+  document.addEventListener('click', e => { if(!popup.contains(e.target) && e.target!==input && e.target.id!=='openEventCalendar') close(); });
+  window.addEventListener('resize', () => { if(popup.classList.contains('open')) position(); });
+  window.addEventListener('scroll', () => { if(popup.classList.contains('open')) position(); }, true);
+})();
+</script>
+<script src="/app.js"></script>
+</body></html>

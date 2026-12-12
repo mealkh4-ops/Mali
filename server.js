@@ -458,6 +458,7 @@ const rubikaSessions = new Map();
 const rubikaFlows = new Map();
 const rubikaFailures = new Map();
 const rubikaSeen = new Set();
+const rubikaChatTypeCache = new Map();
 
 const rbDigits = value => String(value ?? "").replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 const rbFa = value => rbDigits(value).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
@@ -518,6 +519,23 @@ async function rbSend(chatId, text, inlineKeypad) {
   const payload = { chat_id: String(chatId), text: String(text) };
   if (inlineKeypad) payload.inline_keypad = inlineKeypad;
   return rbApi("sendMessage", payload);
+}
+// Rubika Chat model exposes chat_type: User | Bot | Group | Channel.
+// Financial login is allowed only in a direct user chat.
+async function rbIsPrivateChat(chatId) {
+  const id = String(chatId || "");
+  if (!id) return false;
+  const cached = rubikaChatTypeCache.get(id);
+  if (cached && cached.until > Date.now()) return cached.type === "User";
+  const result = await rbApi("getChat", { chat_id: id });
+  const chat = result.chat || result;
+  const type = String(chat.chat_type || "");
+  rubikaChatTypeCache.set(id, { type, until: Date.now() + 10 * 60 * 1000 });
+  if (rubikaChatTypeCache.size > 2000) {
+    for (const [key, value] of rubikaChatTypeCache) if (value.until <= Date.now()) rubikaChatTypeCache.delete(key);
+    if (rubikaChatTypeCache.size > 2000) rubikaChatTypeCache.clear();
+  }
+  return type === "User";
 }
 function rbClose(chatId) {
   const session = rubikaSessions.get(chatId);
@@ -584,18 +602,52 @@ function rbFail(chatId) {
   rubikaFailures.set(chatId, f);
 }
 async function rbHandle(raw, kind) {
-  const m = kind === "inline" ? (raw.inline_message || raw) : (raw.update || raw);
-  const msg = m.new_message || m.inline_message || m;
-  const chatId = String(m.chat_id || msg.chat_id || msg.sender_id || "");
+  // ReceiveUpdate carries an Update object; ReceiveInlineMessage carries
+  // an InlineMessage object. They are distinct models in Rubika Bot API.
+  const update = kind === "update" ? (raw.update || raw) : null;
+  if (update && update.type && !["NewMessage", "StartedBot"].includes(update.type)) return;
+
+  const message = kind === "inline"
+    ? (raw.inline_message || raw)
+    : (update?.new_message || null);
+  const chatId = String((kind === "inline" ? message?.chat_id : update?.chat_id) || message?.chat_id || "");
   if (!chatId) return;
-  const messageId = String(msg.message_id || m.message_id || "");
+
+  if (update?.type === "StartedBot" && !message) {
+    if (await rbIsPrivateChat(chatId)) return rbHome(chatId);
+    return;
+  }
+  if (!message) return;
+  if (message.sender_type && message.sender_type !== "User") return;
+
+  // Never ask for credentials in groups or channels.
+  let isPrivate = false;
+  try { isPrivate = await rbIsPrivateChat(chatId); }
+  catch (e) {
+    console.error("Rubika getChat failed; refusing to process message", {
+      chatId, message: e.message, code: e.cause?.code || null
+    });
+    return;
+  }
+  if (!isPrivate) {
+    const warnKey = `non-private:${chatId}`;
+    if (!rubikaSeen.has(warnKey)) {
+      rubikaSeen.add(warnKey);
+      await rbSend(chatId, "🔒 برای حفظ امنیت اطلاعات مالی، ورود و مشاهده بدهی فقط در گفتگوی خصوصی با ربات امکان‌پذیر است.");
+    }
+    return;
+  }
+
+  const messageId = String(message.message_id || "");
   if (messageId) {
     const key = `${kind}:${messageId}`;
     if (rubikaSeen.has(key)) return;
-    rubikaSeen.add(key); if (rubikaSeen.size > 4000) rubikaSeen.clear();
+    rubikaSeen.add(key);
+    if (rubikaSeen.size > 4000) rubikaSeen.clear();
   }
-  const text = String(msg.text || "");
-  const action = String((msg.aux_data || m.aux_data || {}).button_id || "").toUpperCase();
+
+  const text = String(message.text || "");
+  const action = String(message.aux_data?.button_id || "").toUpperCase();
   if (action === "CANCEL") { rubikaFlows.delete(chatId); return rbSend(chatId, "عملیات لغو شد.", rbMenu(rubikaSessions.get(chatId)?.user.role === "admin")); }
   if (action === "LOGIN") { rubikaFlows.set(chatId,{step:"phone",created:Date.now()}); return rbSend(chatId,"🔐 شماره موبایل ثبت‌شده در سایت را ارسال کنید.\nنمونه: 09123456789\nاطلاعات را فقط در گفتگوی خصوصی ربات ارسال کنید.",rbKeypad([[ ["انصراف","CANCEL"] ]])); }
   if (action === "WEBSITE") return rbSend(chatId,"🌐 برای ورود و مشاهده جزئیات کامل به سایت مراجعه کنید:\n"+SITE_PUBLIC_URL);
@@ -609,6 +661,7 @@ async function rbHandle(raw, kind) {
     }
     return rbSend(chatId,rbMyReport(result.session,result.data),rbMenu(result.session.user.role === "admin"));
   }
+
   const flow = rubikaFlows.get(chatId);
   if (flow) {
     if (Date.now() - flow.created > 10*60*1000) { rubikaFlows.delete(chatId); return rbSend(chatId,"زمان ورود به پایان رسید. دوباره تلاش کنید.",rbKeypad([[ ["🔐 ورود","LOGIN"] ]])); }
@@ -634,6 +687,7 @@ async function rbHandle(raw, kind) {
       return;
     }
   }
+
   const command = text.trim().toLowerCase();
   if (["/start","start","شروع","منو","منوی اصلی","/menu"].includes(command)) return rbHome(chatId);
   if (["/login","ورود"].includes(command)) { rubikaFlows.set(chatId,{step:"phone",created:Date.now()}); return rbSend(chatId,"شماره موبایل ثبت‌شده در سایت را ارسال کنید.",rbKeypad([[ ["انصراف","CANCEL"] ]])); }
@@ -643,9 +697,19 @@ async function rbHandle(raw, kind) {
 }
 function rbWebhookHandler(kind) {
   return (req,res) => {
-    // Acknowledge immediately; process asynchronously to avoid Rubika webhook retries.
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    console.log("Rubika webhook received", {
+      endpoint: kind,
+      topLevelKeys: Object.keys(body),
+      updateType: body.update?.type || body.type || null,
+      hasNewMessage: !!(body.update?.new_message || body.new_message),
+      hasInlineMessage: !!(body.inline_message || (kind === "inline" && body.message))
+    });
+    // Acknowledge quickly; process asynchronously to prevent webhook retries.
     res.status(200).json({ status: "ok" });
-    setImmediate(() => rbHandle(req.body || {},kind).catch(e=>console.error("Rubika webhook processing failed:",e.message)));
+    setImmediate(() => rbHandle(body,kind).catch(e=>console.error("Rubika webhook processing failed:", {
+      endpoint: kind, message: e.message, name: e.name, code: e.cause?.code || null
+    })));
   };
 }
 if (RUBIKA_TOKEN) {
@@ -654,6 +718,8 @@ if (RUBIKA_TOKEN) {
 }
 async function registerRubikaWebhooks() {
   if (!RUBIKA_TOKEN) { console.log("Rubika bot disabled: RUBIKA_BOT_TOKEN is not configured."); return; }
+  const parsedSite = new URL(SITE_PUBLIC_URL);
+  if (parsedSite.protocol !== "https:") throw new Error("SITE_URL باید آدرس عمومی HTTPS باشد.");
   const base = SITE_PUBLIC_URL + `/api/rubika/${RUBIKA_WEBHOOK_KEY}`;
   console.log("Starting Rubika webhook registration", {
     apiHost: (() => { try { return new URL(RUBIKA_API_BASE).host; } catch { return "invalid-api-base"; } })(),

@@ -26,17 +26,33 @@
   <div id="adminView" class="hidden">
     <div class="stats"><div class="stat"><span>مجموع مانده بدهی‌ها</span><strong id="adminTotal">۰</strong><small>تومان</small></div><div class="stat"><span>تعداد افراد</span><strong id="peopleCount">۰</strong></div><div class="stat"><span>برنامه‌های فعال</span><strong id="eventCount">۰</strong></div></div>
     <section id="adminPersonalDebts" class="card hidden" style="margin:14px 0"><div class="section-title"><h2>بدهی‌های حساب من</h2><strong id="adminMyTotal" class="money"></strong></div><div id="adminMyDebts" class="stack"></div></section>
-    <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="people">افزودن بدهکار</button><button class="tab" data-tab="managers">مدیران</button></div>
+    <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="people-list">فهرست کل افراد</button><button class="tab" data-tab="people">افزودن بدهکار</button><button class="tab" data-tab="managers">مدیران</button></div>
     <section id="tab-debts" class="tab-panel card"><div class="section-title"><h2>فهرست بدهکاران</h2><button id="export" class="btn secondary">خروجی اکسل</button></div><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>برنامه</th><th>مبلغ</th><th>پرداخت</th><th>مانده</th><th>عملیات</th></tr></thead><tbody id="debtRows"></tbody></table></div><h3>ابربدهکاران</h3><div id="topDebtors" class="stack compact"></div></section>
     <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ برنامه
       <div class="jalali-date-wrap"><input id="eventDate" type="text" placeholder="برای انتخاب تاریخ کلیک کنید" autocomplete="off" readonly required><button type="button" id="openEventCalendar" class="btn secondary" aria-label="باز کردن تقویم">📅 انتخاب تاریخ</button></div>
       <input name="date" id="eventDateGregorian" type="hidden">
     </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><div id="eventList" class="stack"></div></section>
     <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>نوع بدهی / برنامه</label><select name="eventId" id="eventSelect" required></select><p id="amountHelp" class="muted">ابتدا یک برنامه انتخاب کنید؛ مبلغ از مبلغ پیش‌فرض همان برنامه دریافت می‌شود.</p><div id="manualAmountField" class="hidden"><label>مبلغ بدهی گذشته (تومان)</label><input name="amount" id="manualDebtAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="مبلغ بدهی گذشته را وارد کنید"></div><label>توضیحات</label><input name="note" placeholder="توضیحات اختیاری"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
+    <section id="tab-people-list" class="tab-panel card hidden">
+      <div class="section-title"><h2>فهرست کل افراد</h2><button id="refreshPeople" class="btn secondary" type="button">بروزرسانی</button></div>
+      <p class="muted">این فهرست همه حساب‌ها را نشان می‌دهد؛ حتی افرادی که هیچ بدهی ثبت‌شده‌ای ندارند یا بدهی‌شان تسویه شده است. رمز فعلی قابل مشاهده نیست؛ در صورت نیاز می‌توانید رمز جدید تعیین کنید.</p>
+      <div class="table-wrap"><table><thead><tr><th>نام و نام خانوادگی</th><th>نام کاربری (موبایل)</th><th>مانده بدهی</th><th>وضعیت حساب</th><th>نوع حساب</th><th>عملیات</th></tr></thead><tbody id="peopleRows"></tbody></table></div>
+    </section>
     <section id="tab-managers" class="tab-panel card hidden"><div class="section-title"><h2>مدیران سامانه</h2><button id="refreshManagers" class="btn secondary" type="button">بروزرسانی</button></div><p class="muted">برای افزودن مدیر، یک فرد ثبت‌شده در سامانه را جست‌وجو و انتخاب کنید. مدیر همچنان می‌تواند بدهکار باشد و بدهی‌هایش محفوظ می‌ماند. حذف مدیر فقط دسترسی مدیریتی را می‌گیرد و حساب بدهکاری او را حذف نمی‌کند.</p><form id="addManagerForm"><label>انتخاب فرد برای اعطای دسترسی مدیریت</label><input id="managerSearch" autocomplete="off" placeholder="نام یا شماره موبایل فرد..."><div id="managerSuggestions" class="suggestions"></div><input type="hidden" id="managerPersonId" name="personId"><button class="btn primary" type="submit">افزودن مدیر</button></form><h3>فهرست مدیران</h3><div id="managerList" class="stack"></div></section>
     <section id="tab-people" class="tab-panel card hidden"><h2>افزودن بدهکار</h2><div class="tabs sub-tabs"><button type="button" class="tab active" data-person-mode="manual">افزودن دستی</button><button type="button" class="tab" data-person-mode="excel">افزودن با اکسل</button></div><div id="addPersonManual"><p class="muted">اطلاعات فرد را وارد کنید. رمز اولیه ورود او کد ملی است و در اولین ورود باید آن را تغییر دهد.</p><form id="addPersonForm" class="form-grid"><label>نام و نام خانوادگی<input name="fullName" required placeholder="مثلاً علی رضایی"></label><label>شماره موبایل<input name="phone" inputmode="tel" required placeholder="0912..."></label><label>کد ملی<input name="nationalId" inputmode="numeric" required placeholder="کد ملی"></label><button class="btn primary" type="submit">ثبت بدهکار</button></form><p id="addPersonMsg" class="muted"></p></div><div id="addPersonExcel" class="hidden"><p class="muted">فایل باید شامل ستون‌های نام و نام خانوادگی، شماره موبایل و کد ملی باشد. ردیف اول عنوان ستون‌ها باشد.</p><a class="btn secondary" href="/api/admin/template">دریافت قالب اکسل</a><form id="excelForm" class="upload"><input type="file" name="file" accept=".xlsx,.xls" required><button class="btn primary">بارگذاری و افزودن بدهکاران</button></form><p id="excelMsg"></p></div></section>
   </div>
 </section>
+<dialog id="personEditDialog" class="person-dialog">
+  <form id="personEditForm" method="dialog">
+    <h2>ویرایش اطلاعات فرد</h2>
+    <input type="hidden" name="id" id="editPersonId">
+    <label>نام و نام خانوادگی<input id="editPersonName" name="fullName" required></label>
+    <label>نام کاربری / شماره موبایل<input id="editPersonPhone" name="phone" inputmode="tel" required></label>
+    <label>رمز عبور جدید <span class="muted">(اختیاری)</span><input id="editPersonPassword" name="newPassword" type="password" minlength="10" placeholder="خالی بگذارید تا رمز فعلی حفظ شود"></label>
+    <p class="muted">برای امنیت، رمز فعلی نمایش داده نمی‌شود. با واردکردن رمز جدید، رمز قبلی جایگزین می‌شود و فرد در ورود بعدی باید آن را تغییر دهد.</p>
+    <div class="dialog-actions"><button type="button" class="btn ghost" id="cancelPersonEdit">انصراف</button><button type="submit" class="btn primary">ذخیره تغییرات</button></div>
+  </form>
+</dialog>
 <div id="toast" class="toast"></div>
 </main><footer>سامانه مالی پایگاه <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
 <style>
@@ -57,6 +73,13 @@
   .jalali-picker-grid button:disabled { visibility:hidden; }
   .sub-tabs { margin: 12px 0 18px; }
   #addPersonForm, #addManagerForm { max-width: 720px; }
+  .person-dialog { width:min(520px,calc(100% - 28px)); border:1px solid var(--border); border-radius:18px; padding:24px; background:var(--surface); color:var(--text); box-shadow:0 20px 70px #0005; }
+  .person-dialog::backdrop { background:#08122599; backdrop-filter:blur(3px); }
+  .person-dialog h2 { margin-top:0; }
+  .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
+  .person-row-actions { display:flex; gap:6px; align-items:center; }
+  .status-pill { display:inline-block; padding:4px 8px; border-radius:8px; background:var(--soft-blue); color:var(--primary); font-size:11px; }
+  .status-pill.off { background:var(--border-soft); color:var(--muted); }
   #addManagerForm .btn { margin-top: 12px; }
   #manualAmountField { margin: 8px 0 12px; }
   #manualAmountField label { margin-top: 0; }

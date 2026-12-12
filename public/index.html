@@ -29,7 +29,7 @@
     <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="excel">ورود اکسل</button></div>
     <section id="tab-debts" class="tab-panel card"><div class="section-title"><h2>فهرست بدهکاران</h2><button id="export" class="btn secondary">خروجی اکسل</button></div><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>برنامه</th><th>مبلغ</th><th>پرداخت</th><th>مانده</th><th>عملیات</th></tr></thead><tbody id="debtRows"></tbody></table></div><h3>ابربدهکاران</h3><div id="topDebtors" class="stack compact"></div></section>
     <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ برنامه
-      <input id="eventDate" type="text" placeholder="سال/ماه/روز" autocomplete="off" required>
+      <div class="jalali-date-wrap"><input id="eventDate" type="text" placeholder="برای انتخاب تاریخ کلیک کنید" autocomplete="off" readonly required><button type="button" id="openEventCalendar" class="btn secondary" aria-label="باز کردن تقویم">📅 انتخاب تاریخ</button></div>
       <input name="date" id="eventDateGregorian" type="hidden">
     </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><div id="eventList" class="stack"></div></section>
     <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>انتخاب برنامه</label><select name="eventId" id="eventSelect" required></select><label>مبلغ بدهی (تومان)</label><input name="amount" type="number" min="0" required><label>توضیحات</label><input name="note"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
@@ -41,27 +41,62 @@
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/persian-date@1.1.0/dist/persian-date.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/persian-datepicker@1.2.0/dist/js/persian-datepicker.min.js"></script>
+<style>
+  #eventDate { cursor: pointer; background: #fff; }
+  .jalali-date-wrap { display: flex; gap: 8px; align-items: center; }
+  .jalali-date-wrap input { flex: 1; min-width: 0; }
+  .datepicker-plot-area { z-index: 99999 !important; }
+</style>
 <script>
-  $(function () {
-    const $date = $('#eventDate');
-    const $gregorian = $('#eventDateGregorian');
+(function () {
+  let calendarReady = false;
 
-    $date.persianDatepicker({
+  function initEventCalendar() {
+    const input = document.getElementById('eventDate');
+    const hidden = document.getElementById('eventDateGregorian');
+    if (!input || !hidden || calendarReady) return;
+
+    if (!window.jQuery || !jQuery.fn.persianDatepicker || !window.persianDate) {
+      input.placeholder = 'تقویم بارگذاری نشد؛ اتصال اینترنت/CDN را بررسی کنید';
+      console.error('Persian datepicker dependencies did not load.');
+      return;
+    }
+
+    jQuery(input).persianDatepicker({
       format: 'YYYY/MM/DD',
       initialValue: false,
       autoClose: true,
+      observer: true,
+      calendar: { persian: { locale: 'fa', leapYearMode: 'astronomical' } },
       onSelect: function (unix) {
         const gregorian = new persianDate(unix)
           .toCalendar('gregorian')
           .format('YYYY-MM-DD');
-        $gregorian.val(gregorian);
+        hidden.value = gregorian;
       }
     });
 
-    $date.on('input', function () {
-      $gregorian.val('');
+    input.addEventListener('change', function () { hidden.value = ''; });
+    document.getElementById('openEventCalendar')?.addEventListener('click', function () {
+      input.focus();
+      input.click();
     });
+    calendarReady = true;
+  }
+
+  // تب «تعریف برنامه» ابتدا مخفی است؛ تقویم را بعد از نمایش تب راه‌اندازی می‌کنیم.
+  const target = document.getElementById('tab-events');
+  if (target && window.MutationObserver) {
+    new MutationObserver(function () {
+      if (!target.classList.contains('hidden')) setTimeout(initEventCalendar, 50);
+    }).observe(target, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('openEventCalendar')?.addEventListener('click', initEventCalendar);
+    setTimeout(initEventCalendar, 300);
   });
+})();
 </script>
 <script src="/app.js"></script>
 </body></html>

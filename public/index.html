@@ -7,7 +7,7 @@
 </head>
 <body>
 <div class="bg"></div>
-<header><div class="brand"><div class="logo">💳�</div><div><strong>سامانه مالی پایگاه شهدای گمنام</strong><small>سامانه مدیریت برنامه‌ها و بدهی‌ها</small></div></div><button id="logout" class="btn ghost hidden">خروج</button></header>
+<header><div class="brand"><div class="logo">م</div><div><strong>سامانه مالی پایگاه</strong><small>مدیریت شفاف تعهدات مالی</small></div></div><div class="header-actions"><button id="themeToggle" class="btn ghost" type="button" aria-label="تغییر تم" aria-pressed="false">🌙 تم تاریک</button><button id="logout" class="btn ghost hidden">خروج</button></div></header>
 <main>
 <section id="login" class="login card">
   <div class="eyebrow">سامانه یکپارچه مالی</div><h1>خوش آمدید</h1><p class="muted">برای مشاهده اطلاعات حساب خود وارد شوید.</p>
@@ -25,40 +25,19 @@
   </div>
   <div id="adminView" class="hidden">
     <div class="stats"><div class="stat"><span>مجموع مانده بدهی‌ها</span><strong id="adminTotal">۰</strong><small>تومان</small></div><div class="stat"><span>تعداد افراد</span><strong id="peopleCount">۰</strong></div><div class="stat"><span>برنامه‌های فعال</span><strong id="eventCount">۰</strong></div></div>
-    <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="excel">ورود اکسل</button><button class="tab" data-tab="people">مدیریت افراد</button><button class="tab" data-tab="admins">مدیران</button><button class="tab" data-tab="logins">سابقه ورود</button></div>
+    <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="excel">ورود اکسل</button><button class="tab" data-tab="managers">مدیران</button></div>
     <section id="tab-debts" class="tab-panel card"><div class="section-title"><h2>فهرست بدهکاران</h2><button id="export" class="btn secondary">خروجی اکسل</button></div><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>برنامه</th><th>مبلغ</th><th>پرداخت</th><th>مانده</th><th>عملیات</th></tr></thead><tbody id="debtRows"></tbody></table></div><h3>ابربدهکاران</h3><div id="topDebtors" class="stack compact"></div></section>
     <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ برنامه
       <div class="jalali-date-wrap"><input id="eventDate" type="text" placeholder="برای انتخاب تاریخ کلیک کنید" autocomplete="off" readonly required><button type="button" id="openEventCalendar" class="btn secondary" aria-label="باز کردن تقویم">📅 انتخاب تاریخ</button></div>
       <input name="date" id="eventDateGregorian" type="hidden">
-    </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><p class="muted">حذف برنامه فقط پس از تسویه تمام بدهی‌های آن امکان‌پذیر است.</p><div id="eventList" class="stack"></div></section>
-    <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>انتخاب برنامه</label><select name="eventId" id="eventSelect" required></select><label>مبلغ بدهی (تومان)</label><input name="amount" type="number" min="0" required><label>توضیحات</label><input name="note"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
+    </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><div id="eventList" class="stack"></div></section>
+    <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>نوع بدهی / برنامه</label><select name="eventId" id="eventSelect" required></select><p id="amountHelp" class="muted">مبلغ پیش‌فرض برنامه به‌صورت خودکار قرار می‌گیرد و قابل ویرایش است.</p><label>مبلغ بدهی (تومان)</label><input name="amount" type="number" min="0" step="1" inputmode="numeric" placeholder="مبلغ را وارد کنید" required><label>توضیحات</label><input name="note" placeholder="توضیحات اختیاری"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
+    <section id="tab-managers" class="tab-panel card hidden"><div class="section-title"><h2>مدیران سامانه</h2><button id="refreshManagers" class="btn secondary" type="button">بروزرسانی</button></div><p class="muted">در این بخش حساب‌های دارای دسترسی مدیریت نمایش داده می‌شوند. حذف مدیر به معنی غیرفعال‌کردن حساب اوست و اطلاعات قبلی حذف نمی‌شود.</p><div id="managerList" class="stack"></div></section>
     <section id="tab-excel" class="tab-panel card hidden"><h2>ورود اطلاعات افراد از اکسل</h2><p class="muted">فایل باید شامل ستون‌های نام و نام خانوادگی، شماره موبایل و کد ملی باشد. ردیف اول عنوان ستون‌ها باشد.</p><a class="btn secondary" href="/api/admin/template">دریافت قالب اکسل</a><form id="excelForm" class="upload"><input type="file" name="file" accept=".xlsx,.xls" required><button class="btn primary">بارگذاری و ثبت افراد</button></form><p id="excelMsg"></p></section>
-    <section id="tab-people" class="tab-panel card hidden">
-      <h2>افزودن دستی مخاطب</h2>
-      <form id="personForm" class="form-grid">
-        <label>نام و نام خانوادگی<input name="name" required></label>
-        <label>شماره موبایل<input name="phone" inputmode="tel" required></label>
-        <label>رمز اولیه ورود<input name="password" type="password" minlength="8" required></label>
-        <button class="btn primary">افزودن مخاطب</button>
-      </form>
-      <h2>فهرست افراد</h2><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>کل بدهی</th><th>پرداختی</th><th>مانده</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="peopleRows"></tbody></table></div>
-    </section>
-    <section id="tab-admins" class="tab-panel card hidden">
-      <h2>افزودن مدیر جدید</h2><p class="muted">رمز عبور مدیر باید حداقل ۱۲ کاراکتر باشد.</p>
-      <form id="adminForm" class="form-grid">
-        <label>نام مدیر<input name="name" required></label><label>شماره موبایل<input name="phone" inputmode="tel" required></label>
-        <label>رمز عبور اولیه<input name="password" type="password" minlength="12" required></label><button class="btn primary">ایجاد حساب مدیر</button>
-      </form>
-      <h2>مدیران سامانه</h2><div id="adminRows" class="stack"></div>
-    </section>
-    <section id="tab-logins" class="tab-panel card hidden">
-      <h2>آخرین زمان ورود کاربران و مدیران</h2>
-      <div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>نوع حساب</th><th>آخرین ورود</th><th>وضعیت</th></tr></thead><tbody id="loginRows"></tbody></table></div>
-    </section>
   </div>
 </section>
 <div id="toast" class="toast"></div>
-</main><footer>بدهکاران <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
+</main><footer>سامانه مالی پایگاه <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
 <style>
   #eventDate { cursor:pointer; background:#fff; }
   .jalali-date-wrap { display:flex; gap:8px; align-items:center; }

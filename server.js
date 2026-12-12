@@ -39,6 +39,44 @@ const money = v => Math.max(0, Math.round(Number(v) || 0));
 
 async function initDb() {
   await pool.query(`
+    
+  // Automatic admin creation
+  if (process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD) {
+    const phone = process.env.ADMIN_PHONE.replace(/\D/g, "");
+    const password = process.env.ADMIN_PASSWORD;
+
+    if (password.length < 12) {
+      throw new Error("Admin password must be at least 12 characters");
+    }
+
+    const existing = await pool.query(
+      "SELECT id FROM people WHERE phone = $1",
+      [phone]
+    );
+
+    if (existing.rowCount === 0) {
+      const hash = await bcrypt.hash(password, 12);
+
+      await pool.query(
+        `INSERT INTO people
+        (full_name, phone, national_id_hash, role, must_change_password)
+        VALUES ($1, $2, $3, 'admin', FALSE)
+        ON CONFLICT (phone) DO NOTHING`,
+        [
+          process.env.ADMIN_NAME || "مدیر سامانه",
+          phone,
+          hash
+        ]
+      );
+    } else {
+      await pool.query(
+        `UPDATE people SET role = 'admin', active = TRUE
+         WHERE phone = $1`,
+        [phone]
+      );
+    }
+  }
+
     CREATE TABLE IF NOT EXISTS people (
       id BIGSERIAL PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
       national_id_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin')),

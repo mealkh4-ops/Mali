@@ -89,11 +89,19 @@ async function initDb() {
   await pool.query(`INSERT INTO events(title,event_date,default_amount,description,is_legacy,active)
     SELECT 'بدهی گذشته', DATE '1900-01-01', 0, 'بدهی مربوط به سال‌های گذشته', TRUE, TRUE
     WHERE NOT EXISTS (SELECT 1 FROM events WHERE is_legacy=TRUE)`);
+  // Fully settled debts are not active debts and should not appear in debtor lists.
+  await pool.query(`DELETE FROM debts WHERE amount > 0 AND paid_amount >= amount`);
 }
 
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   if (!req.session.user) return res.status(401).json({ error: "ابتدا وارد سامانه شوید." });
-  next();
+  try {
+    const q = await pool.query("SELECT active FROM people WHERE id=$1", [req.session.user.id]);
+    if (!q.rowCount || !q.rows[0].active) {
+      return req.session.destroy(() => res.status(401).json({ error: "این حساب غیرفعال شده است. برای ادامه با مدیر سامانه تماس بگیرید." }));
+    }
+    next();
+  } catch (e) { next(e); }
 }
 async function requireAdmin(req, res, next) {
   if (!req.session.user || req.session.user.role !== "admin")
@@ -150,12 +158,12 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
     return res.json({ debts: q.rows, total, count: q.rows.length });
   }
   const [sum, people, events, top] = await Promise.all([
-    pool.query("SELECT COALESCE(SUM(amount-paid_amount),0) AS total, COUNT(*) AS debt_count FROM debts"),
+    pool.query("SELECT COALESCE(SUM(amount-paid_amount),0) AS total, COUNT(*) AS debt_count FROM debts WHERE amount>paid_amount"),
     pool.query("SELECT COUNT(*) AS count FROM people WHERE active=TRUE"),
     pool.query("SELECT COUNT(*) AS count FROM events WHERE active=TRUE AND is_legacy=FALSE"),
     pool.query(`SELECT p.id,p.full_name,p.phone,COALESCE(SUM(d.amount-d.paid_amount),0) AS total
-      FROM people p JOIN debts d ON d.person_id=p.id WHERE p.active=TRUE
-      GROUP BY p.id ORDER BY total DESC LIMIT 10`)
+      FROM people p JOIN debts d ON d.person_id=p.id WHERE d.amount>d.paid_amount
+      GROUP BY p.id HAVING SUM(d.amount-d.paid_amount)>0 ORDER BY total DESC LIMIT 10`)
   ]);
   const mine = await pool.query(`SELECT d.id,e.title,CASE WHEN e.is_legacy THEN NULL ELSE e.event_date END AS event_date,
     d.amount,d.paid_amount,(d.amount-d.paid_amount) AS remaining,d.note
@@ -185,7 +193,7 @@ app.get("/api/admin/events/:id/debtors", requireAdmin, async (req, res) => {
       (d.amount-d.paid_amount) AS remaining,d.note
     FROM debts d JOIN people p ON p.id=d.person_id
     JOIN events e ON e.id=d.event_id
-    WHERE d.event_id=$1 AND e.is_legacy=FALSE
+    WHERE d.event_id=$1 AND e.is_legacy=FALSE AND d.amount>d.paid_amount
     ORDER BY remaining DESC,p.full_name`, [eventId]);
   res.json(q.rows);
 });
@@ -245,14 +253,32 @@ app.get("/api/admin/debts", requireAdmin, async (req, res) => {
     CASE WHEN e.is_legacy THEN NULL ELSE e.event_date END AS event_date,
     d.amount,d.paid_amount,d.amount-d.paid_amount AS remaining,d.note
     FROM debts d JOIN people p ON p.id=d.person_id
-    JOIN events e ON e.id=d.event_id ORDER BY remaining DESC,p.full_name`);
+    JOIN events e ON e.id=d.event_id WHERE d.amount>d.paid_amount ORDER BY remaining DESC,p.full_name`);
   res.json(q.rows);
 });
 app.patch("/api/admin/debts/:id/payment", requireAdmin, async (req, res) => {
   const paid = money(req.body.paidAmount);
-  const q = await pool.query("UPDATE debts SET paid_amount=$1 WHERE id=$2 AND $1<=amount RETURNING *", [paid,req.params.id]);
-  if (!q.rowCount) return res.status(400).json({ error: "مبلغ پرداختی نامعتبر است." });
-  res.json(q.rows[0]);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query("SELECT id,amount,paid_amount FROM debts WHERE id=$1 FOR UPDATE", [req.params.id]);
+    if (!current.rowCount || paid > Number(current.rows[0].amount)) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "مبلغ پرداختی نامعتبر است." });
+    }
+    const debt = current.rows[0];
+    if (paid === Number(debt.amount)) {
+      await client.query("DELETE FROM debts WHERE id=$1", [req.params.id]);
+      await client.query("COMMIT");
+      return res.json({ ok: true, deleted: true, message: "بدهی تسویه و از فهرست بدهکاران حذف شد." });
+    }
+    const updated = await client.query("UPDATE debts SET paid_amount=$1 WHERE id=$2 RETURNING *", [paid,req.params.id]);
+    await client.query("COMMIT");
+    res.json({ ...updated.rows[0], deleted: false });
+  } catch (e) {
+    await client.query("ROLLBACK"); console.error(e);
+    res.status(500).json({ error: "ثبت پرداخت انجام نشد." });
+  } finally { client.release(); }
 });
 app.delete("/api/admin/debts/:id", requireAdmin, async (req, res) => {
   await pool.query("DELETE FROM debts WHERE id=$1", [req.params.id]);
@@ -307,6 +333,71 @@ app.post("/api/admin/people", requireAdmin, async (req, res) => {
     console.error(e); res.status(500).json({ error: "افزودن بدهکار انجام نشد." });
   }
 });
+app.get("/api/admin/people", requireAdmin, async (req, res) => {
+  const q = await pool.query(`SELECT p.id,p.full_name,p.phone,p.active,p.is_admin,p.created_at,
+      COALESCE(SUM(CASE WHEN d.amount>d.paid_amount THEN d.amount-d.paid_amount ELSE 0 END),0) AS remaining_total,
+      COUNT(d.id) FILTER (WHERE d.amount>d.paid_amount) AS active_debt_count
+    FROM people p LEFT JOIN debts d ON d.person_id=p.id
+    GROUP BY p.id ORDER BY p.active DESC,p.full_name`);
+  res.json(q.rows);
+});
+app.put("/api/admin/people/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const fullName = String(req.body.fullName || "").trim();
+  const phone = phoneNorm(req.body.phone);
+  const newPassword = String(req.body.newPassword || "");
+  if (!Number.isInteger(id) || id <= 0 || !fullName || phone.length < 10)
+    return res.status(400).json({ error: "نام و شماره موبایل معتبر الزامی است." });
+  if (newPassword && newPassword.length < 10)
+    return res.status(400).json({ error: "رمز جدید باید حداقل ۱۰ کاراکتر باشد." });
+  try {
+    const duplicate = await pool.query("SELECT id FROM people WHERE phone=$1 AND id<>$2", [phone,id]);
+    if (duplicate.rowCount) return res.status(409).json({ error: "این شماره موبایل برای فرد دیگری ثبت شده است." });
+    let q;
+    if (newPassword) {
+      const hash = await bcrypt.hash(newPassword,12);
+      q = await pool.query(`UPDATE people SET full_name=$1,phone=$2,national_id_hash=$3,must_change_password=TRUE
+        WHERE id=$4 RETURNING id,full_name,phone,active,is_admin`, [fullName,phone,hash,id]);
+    } else {
+      q = await pool.query(`UPDATE people SET full_name=$1,phone=$2
+        WHERE id=$3 RETURNING id,full_name,phone,active,is_admin`, [fullName,phone,id]);
+    }
+    if (!q.rowCount) return res.status(404).json({ error: "فرد پیدا نشد." });
+    res.json({ person:q.rows[0], passwordReset:!!newPassword });
+  } catch (e) {
+    if (e.code === "23505") return res.status(409).json({ error: "این شماره موبایل قبلاً ثبت شده است." });
+    console.error(e); res.status(500).json({ error: "ویرایش اطلاعات فرد انجام نشد." });
+  }
+});
+app.delete("/api/admin/people/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "شناسه فرد نامعتبر است." });
+  if (id === Number(req.session.user.id)) return res.status(400).json({ error: "امکان حذف حساب مدیر واردشده وجود ندارد." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const target = await client.query("SELECT id,is_admin,active FROM people WHERE id=$1 FOR UPDATE",[id]);
+    if (!target.rowCount || !target.rows[0].active) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "حساب فعال پیدا نشد." });
+    }
+    if (target.rows[0].is_admin) {
+      const admins = await client.query("SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND active=TRUE");
+      if (Number(admins.rows[0].count)<=1) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "حداقل یک مدیر فعال باید در سامانه باقی بماند." });
+      }
+    }
+    // Soft-delete preserves debt history and foreign-key references.
+    await client.query("UPDATE people SET active=FALSE,is_admin=FALSE,role='user' WHERE id=$1",[id]);
+    await client.query("COMMIT");
+    res.json({ ok:true, deactivated:true, message:"حساب غیرفعال شد؛ سوابق مالی برای گزارش‌ها محفوظ ماند." });
+  } catch (e) {
+    await client.query("ROLLBACK"); console.error(e);
+    res.status(500).json({ error: "حذف حساب انجام نشد." });
+  } finally { client.release(); }
+});
+
 app.post("/api/admin/import-people", requireAdmin, upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "فایل اکسل انتخاب نشده است." });
   try {

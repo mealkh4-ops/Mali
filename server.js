@@ -446,24 +446,23 @@ app.get("/api/admin/template", requireAdmin, (req,res) => {
 });
 
 
-// ---------------- Rubika bot (Webhook; no separate worker required) ----------------
+// ---------------- Soroush Plus bot (official Bot API + webhook) ----------------
 const crypto = require("crypto");
-const RUBIKA_TOKEN = String(process.env.RUBIKA_BOT_TOKEN || "").trim();
-const RUBIKA_API_BASE = String(process.env.RUBIKA_API_BASE || "https://botapi.rubika.ir/v3").replace(/\/$/, "");
+const SOROUSH_TOKEN = String(process.env.SOROUSH_BOT_TOKEN || "").trim();
+const SOROUSH_API_BASE = String(process.env.SOROUSH_API_BASE || "https://api.splus.ir/bot").replace(/\/+$/, "");
 const SITE_PUBLIC_URL = String(process.env.SITE_URL || "https://mali-me0f.onrender.com").replace(/\/$/, "");
-const RUBIKA_WEBHOOK_KEY = RUBIKA_TOKEN
-  ? crypto.createHash("sha256").update("paygah-rubika-webhook:" + RUBIKA_TOKEN).digest("hex")
-  : "";
-const rubikaSessions = new Map();
-const rubikaFlows = new Map();
-const rubikaFailures = new Map();
-const rubikaSeen = new Set();
-const rubikaChatTypeCache = new Map();
+const SOROUSH_WEBHOOK_SECRET = String(process.env.SOROUSH_WEBHOOK_SECRET || (
+  SOROUSH_TOKEN ? crypto.createHash("sha256").update("paygah-soroush-webhook:" + SOROUSH_TOKEN).digest("hex") : ""
+)).trim();
+const SOROUSH_WEBHOOK_PATH = SOROUSH_WEBHOOK_SECRET
+  ? `/api/soroush/webhook/${SOROUSH_WEBHOOK_SECRET}` : "";
 
-const rbDigits = value => String(value ?? "").replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-const rbFa = value => rbDigits(value).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
-const rbMoney = value => rbFa(Math.round(Number(value) || 0).toLocaleString("en-US")) + " تومان";
-function rbJalali(value) {
+const spDigits = value => String(value ?? "")
+  .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+  .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+const spFa = value => spDigits(value).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+const spMoney = value => spFa(Math.round(Number(value) || 0).toLocaleString("en-US")) + " تومان";
+function spJalali(value) {
   if (!value) return "ثبت نشده";
   try {
     const [gy, gm, gd] = String(value).slice(0, 10).split("-").map(Number);
@@ -476,266 +475,351 @@ function rbJalali(value) {
     let jm, jd;
     if (days < 186) { jm = 1 + Math.floor(days/31); jd = 1 + days%31; }
     else { jm = 7 + Math.floor((days-186)/30); jd = 1 + (days-186)%30; }
-    return rbFa(`${String(jy).padStart(4,"0")}/${String(jm).padStart(2,"0")}/${String(jd).padStart(2,"0")}`);
+    return spFa(`${String(jy).padStart(4,"0")}/${String(jm).padStart(2,"0")}/${String(jd).padStart(2,"0")}`);
   } catch { return String(value); }
 }
-function rbKeypad(rows) {
-  return { rows: rows.map(row => ({ buttons: row.map(([button_text, id]) => ({ id, type: "Simple", button_text })) })) };
+function spKeyboard(rows) {
+  return { inline_keyboard: rows.map(row => row.map(([text, data, url]) =>
+    url ? ({ text, url }) : ({ text, callback_data: data })
+  )) };
 }
-function rbMenu(isAdmin=false) {
-  const rows = [[ ["💳 مشاهده بدهی من", "MY_DEBTS"], ["🔄 بروزرسانی", "REFRESH"] ]];
-  if (isAdmin) rows.push([["📊 مجموع بدهی کل", "ADMIN_TOTAL"]]);
-  rows.push([["🌐 ورود به سایت", "WEBSITE"], ["🚪 خروج", "LOGOUT"]]);
-  return rbKeypad(rows);
+function spMenu(isAdmin=false) {
+  const rows = [
+    [["💳 مشاهده بدهی من", "my_debts"], ["🔄 بروزرسانی", "refresh"]],
+  ];
+  if (isAdmin) rows.push([["📊 مجموع بدهی کل", "admin_total"]]);
+  rows.push([["🌐 ورود به سایت", null, SITE_PUBLIC_URL], ["🚪 خروج", "logout"]]);
+  return spKeyboard(rows);
 }
-async function rbApi(method, payload={}) {
-  if (!RUBIKA_TOKEN) throw new Error("RUBIKA_BOT_TOKEN تنظیم نشده است.");
-  let response;
-  try {
-    response = await fetch(`${RUBIKA_API_BASE}/${RUBIKA_TOKEN}/${method}`, {
-      method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "PaygahMaliRubikaBot/1.1" },
-      body: JSON.stringify(payload), signal: AbortSignal.timeout(25000)
-    });
-  } catch (error) {
-    const cause = error.cause || {};
-    console.error(`Rubika network request failed (${method})`, {
-      apiHost: (() => { try { return new URL(RUBIKA_API_BASE).host; } catch { return "invalid-api-base"; } })(),
-      errorName: error.name, errorMessage: error.message,
-      causeCode: cause.code || null, causeName: cause.name || null,
-      causeMessage: cause.message || null
-    });
-    throw error;
-  }
+async function spApi(method, payload={}) {
+  if (!SOROUSH_TOKEN) throw new Error("SOROUSH_BOT_TOKEN تنظیم نشده است.");
+  const url = `${SOROUSH_API_BASE}${SOROUSH_TOKEN}/${method}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "PaygahMaliSoroushBot/1.0" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000)
+  });
   const raw = await response.text();
   let body;
   try { body = JSON.parse(raw); }
-  catch { throw new Error(`Rubika ${method} returned non-JSON response (HTTP ${response.status}).`); }
-  if (!response.ok || body.status !== "OK") {
-    throw new Error(`Rubika ${method} rejected request: HTTP ${response.status}; status=${body.status || "missing"}; description=${body.description || body.message || "none"}`);
+  catch { throw new Error(`Soroush ${method}: پاسخ JSON معتبر نیست (HTTP ${response.status}).`); }
+  const ok = body.ok ?? body.OK;
+  if (!response.ok || ok !== true) {
+    throw new Error(`Soroush ${method}: ${body.description || body.message || "درخواست ناموفق بود."} (HTTP ${response.status})`);
   }
-  return body.data || {};
+  return body.result ?? body.data ?? {};
 }
-async function rbSend(chatId, text, inlineKeypad) {
+async function spSend(chatId, text, replyMarkup) {
   const payload = { chat_id: String(chatId), text: String(text) };
-  if (inlineKeypad) payload.inline_keypad = inlineKeypad;
-  return rbApi("sendMessage", payload);
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return spApi("sendMessage", payload);
 }
-// Rubika Chat model exposes chat_type: User | Bot | Group | Channel.
-// Financial login is allowed only in a direct user chat.
-async function rbIsPrivateChat(chatId) {
-  const id = String(chatId || "");
-  if (!id) return false;
-  const cached = rubikaChatTypeCache.get(id);
-  if (cached && cached.until > Date.now()) return cached.type === "User";
-  const result = await rbApi("getChat", { chat_id: id });
-  const chat = result.chat || result;
-  const type = String(chat.chat_type || "");
-  rubikaChatTypeCache.set(id, { type, until: Date.now() + 10 * 60 * 1000 });
-  if (rubikaChatTypeCache.size > 2000) {
-    for (const [key, value] of rubikaChatTypeCache) if (value.until <= Date.now()) rubikaChatTypeCache.delete(key);
-    if (rubikaChatTypeCache.size > 2000) rubikaChatTypeCache.clear();
+async function spDeleteIncoming(chatId, messageId) {
+  if (!messageId) return;
+  try { await spApi("deleteMessage", { chat_id: String(chatId), message_id: Number(messageId) }); }
+  catch (e) { console.warn("Soroush could not delete a sensitive incoming message:", e.message); }
+}
+async function spEnsureTables() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS soroush_bot_links (
+      chat_id TEXT PRIMARY KEY,
+      person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
+      pending_phone TEXT,
+      flow_step TEXT,
+      flow_expires_at TIMESTAMPTZ,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS soroush_bot_updates (
+      update_id BIGINT PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS soroush_bot_links_person_idx ON soroush_bot_links(person_id);
+  `);
+  await pool.query(`DELETE FROM soroush_bot_updates WHERE created_at < NOW() - INTERVAL '8 days'`);
+}
+async function spSetFlow(chatId, step, phone=null) {
+  await pool.query(`
+    INSERT INTO soroush_bot_links(chat_id,flow_step,pending_phone,flow_expires_at)
+    VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes')
+    ON CONFLICT(chat_id) DO UPDATE SET person_id=NULL,flow_step=EXCLUDED.flow_step,
+      pending_phone=EXCLUDED.pending_phone,flow_expires_at=EXCLUDED.flow_expires_at,updated_at=NOW()
+  `, [String(chatId), step, phone]);
+}
+async function spClearFlow(chatId) {
+  await pool.query(`UPDATE soroush_bot_links SET flow_step=NULL,pending_phone=NULL,flow_expires_at=NULL,updated_at=NOW() WHERE chat_id=$1`, [String(chatId)]);
+}
+async function spGetLink(chatId) {
+  const q = await pool.query(`
+    SELECT l.chat_id,l.person_id,l.pending_phone,l.flow_step,l.flow_expires_at,
+      l.failed_attempts,l.locked_until,p.full_name,p.phone,p.is_admin,p.role,
+      p.must_change_password,p.active
+    FROM soroush_bot_links l LEFT JOIN people p ON p.id=l.person_id
+    WHERE l.chat_id=$1
+  `, [String(chatId)]);
+  if (!q.rowCount) return null;
+  const row = q.rows[0];
+  if (!row.person_id || !row.active) return { ...row, user:null };
+  return { ...row, user:{
+    id: row.person_id, name: row.full_name, phone: row.phone,
+    role: (row.is_admin || row.role === "admin") ? "admin" : "user",
+    mustChangePassword: row.must_change_password
+  }};
+}
+async function spLogin(chatId, phone, password) {
+  const link = await spGetLink(chatId);
+  if (link?.locked_until && new Date(link.locked_until).getTime() > Date.now()) {
+    return { error: `ورود موقتاً محدود است؛ حدود ${spFa(Math.ceil((new Date(link.locked_until).getTime()-Date.now())/60000))} دقیقه دیگر تلاش کنید.` };
   }
-  return type === "User";
+  const normalizedPhone = phoneNorm(phone);
+  const q = await pool.query(`SELECT id,full_name,phone,national_id_hash,role,is_admin,must_change_password,active
+    FROM people WHERE phone=$1 AND active=TRUE LIMIT 1`, [normalizedPhone]);
+  const person = q.rows[0];
+  if (!person || !(await bcrypt.compare(String(password), person.national_id_hash))) {
+    const attempts = Number(link?.failed_attempts || 0) + 1;
+    const locked = attempts >= 5;
+    await pool.query(`
+      INSERT INTO soroush_bot_links(chat_id,failed_attempts,locked_until)
+      VALUES($1,$2,CASE WHEN $3 THEN NOW()+INTERVAL '15 minutes' ELSE NULL END)
+      ON CONFLICT(chat_id) DO UPDATE SET failed_attempts=CASE WHEN $3 THEN 0 ELSE $2 END,
+        locked_until=CASE WHEN $3 THEN NOW()+INTERVAL '15 minutes' ELSE NULL END,updated_at=NOW()
+    `, [String(chatId), attempts, locked]);
+    await spClearFlow(chatId);
+    return { error: locked
+      ? "به‌دلیل ۵ بار ورود ناموفق، ورود شما برای ۱۵ دقیقه محدود شد."
+      : "شماره موبایل یا رمز عبور صحیح نیست." };
+  }
+  await pool.query(`
+    INSERT INTO soroush_bot_links(chat_id,person_id,failed_attempts,locked_until)
+    VALUES($1,$2,0,NULL)
+    ON CONFLICT(chat_id) DO UPDATE SET person_id=EXCLUDED.person_id,
+      pending_phone=NULL,flow_step=NULL,flow_expires_at=NULL,failed_attempts=0,
+      locked_until=NULL,updated_at=NOW()
+  `, [String(chatId), person.id]);
+  return { user:{
+    id: person.id, name: person.full_name, phone: person.phone,
+    role: (person.is_admin || person.role === "admin") ? "admin" : "user",
+    mustChangePassword: person.must_change_password
+  }};
 }
-function rbClose(chatId) {
-  const session = rubikaSessions.get(chatId);
-  rubikaSessions.delete(chatId); rubikaFlows.delete(chatId);
-  if (session?.cookie) fetch(SITE_PUBLIC_URL + "/api/auth/logout", { method: "POST", headers: { Cookie: session.cookie }, signal: AbortSignal.timeout(8000) }).catch(()=>{});
+async function spLogout(chatId) {
+  await pool.query(`UPDATE soroush_bot_links SET person_id=NULL,pending_phone=NULL,flow_step=NULL,
+    flow_expires_at=NULL,updated_at=NOW() WHERE chat_id=$1`, [String(chatId)]);
 }
-function rbGetCookie(headers) {
-  const all = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : [headers.get("set-cookie") || ""];
-  const match = all.join("; ").match(/(?:^|[,; ]+)connect\.sid=([^;]+)/);
-  return match ? `connect.sid=${match[1]}` : "";
+async function spGetDashboard(personId) {
+  const personQ = await pool.query(`SELECT id,full_name,phone,role,is_admin,must_change_password,active
+    FROM people WHERE id=$1`, [personId]);
+  if (!personQ.rowCount || !personQ.rows[0].active) return { error:"حساب شما غیرفعال شده است. با مدیر سامانه تماس بگیرید." };
+  const person = personQ.rows[0];
+  const isAdmin = Boolean(person.is_admin || person.role === "admin");
+  const debtQ = await pool.query(`
+    SELECT d.id,e.title,CASE WHEN e.is_legacy THEN NULL ELSE e.event_date END AS event_date,
+      d.amount,d.paid_amount,(d.amount-d.paid_amount) AS remaining,d.note
+    FROM debts d JOIN events e ON e.id=d.event_id
+    WHERE d.person_id=$1 AND d.amount>d.paid_amount
+    ORDER BY e.event_date DESC,d.id DESC
+  `, [personId]);
+  const myTotal = debtQ.rows.reduce((sum,d)=>sum+Number(d.remaining),0);
+  let admin = null;
+  if (isAdmin) {
+    const [sum, people, events] = await Promise.all([
+      pool.query("SELECT COALESCE(SUM(amount-paid_amount),0) AS total,COUNT(*) AS debt_count FROM debts WHERE amount>paid_amount"),
+      pool.query("SELECT COUNT(*) AS count FROM people WHERE active=TRUE"),
+      pool.query("SELECT COUNT(*) AS count FROM events WHERE active=TRUE AND is_legacy=FALSE")
+    ]);
+    admin = {
+      total:Number(sum.rows[0].total), debtCount:Number(sum.rows[0].debt_count),
+      peopleCount:Number(people.rows[0].count), eventCount:Number(events.rows[0].count)
+    };
+  }
+  return { user:{
+    id:person.id,name:person.full_name,phone:person.phone,
+    role:isAdmin?"admin":"user",mustChangePassword:person.must_change_password
+  }, debts:debtQ.rows,total:myTotal,admin };
 }
-async function rbSiteLogin(chatId, phone, password) {
-  const response = await fetch(SITE_PUBLIC_URL + "/api/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone, password }), signal: AbortSignal.timeout(25000)
-  });
-  const body = await response.json().catch(()=>({}));
-  if (response.status === 401) return { error: "شماره موبایل یا رمز عبور صحیح نیست." };
-  if (response.status === 429) return { error: "تعداد تلاش‌های ورود زیاد است؛ کمی بعد دوباره تلاش کنید." };
-  if (!response.ok) return { error: body.error || "ورود به سایت انجام نشد." };
-  const cookie = rbGetCookie(response.headers);
-  if (!cookie || !body.user?.id) return { error: "سایت نشست ورود معتبری برنگرداند." };
-  const dash = await fetch(SITE_PUBLIC_URL + "/api/dashboard", { headers: { Cookie: cookie }, signal: AbortSignal.timeout(25000) });
-  const data = await dash.json().catch(()=>({}));
-  if (!dash.ok) return { error: data.error || "دریافت گزارش از سایت ممکن نشد." };
-  rbClose(chatId);
-  rubikaSessions.set(chatId, { cookie, user: body.user, loggedAt: Date.now() });
-  return { data, user: body.user };
-}
-async function rbDashboard(chatId) {
-  const session = rubikaSessions.get(chatId);
-  if (!session) return { error: "ابتدا وارد حساب خود شوید." };
-  if (Date.now() - session.loggedAt > 12*60*60*1000) { rbClose(chatId); return { error: "اعتبار ورود پایان یافته؛ دوباره وارد شوید." }; }
-  const response = await fetch(SITE_PUBLIC_URL + "/api/dashboard", { headers: { Cookie: session.cookie }, signal: AbortSignal.timeout(25000) });
-  const data = await response.json().catch(()=>({}));
-  if (response.status === 401 || response.status === 403) { rbClose(chatId); return { error: "نشست ورود منقضی شده یا دسترسی حساب تغییر کرده است؛ دوباره وارد شوید." }; }
-  if (!response.ok) return { error: data.error || "دریافت اطلاعات از سایت ناموفق بود." };
-  return { data, session };
-}
-function rbMyReport(session, data) {
-  const isAdmin = session.user.role === "admin";
-  const debts = isAdmin ? (data.myDebts || []) : (data.debts || []);
-  const total = isAdmin ? (data.myTotal || 0) : (data.total || 0);
-  const out = [`👤 گزارش مالی ${session.user.name || "کاربر"}`, "━━━━━━━━━━━━━━━━━━", `💰 مجموع مانده بدهی شما: ${rbMoney(total)}`, `📌 تعداد موارد بدهی: ${rbFa(debts.length)}`, ""];
+function spMyReport(data) {
+  const debts = data.debts || [];
+  const out = [
+    `👤 گزارش مالی ${data.user.name || "کاربر"}`,
+    "━━━━━━━━━━━━━━━━━━",
+    `💰 مجموع مانده بدهی شما: ${spMoney(data.total)}`,
+    `📌 تعداد موارد بدهی: ${spFa(debts.length)}`, ""
+  ];
   if (!debts.length) out.push("✅ در حال حاضر بدهی ثبت‌شده و تسویه‌نشده‌ای برای حساب شما وجود ندارد.");
-  else debts.forEach((d,i)=>out.push(`${rbFa(i+1)}. 📍 ${d.title || "بدون عنوان"}`, `   📅 تاریخ برنامه: ${rbJalali(d.event_date)}`, `   💳 مبلغ بدهی: ${rbMoney(d.amount)}`, `   پرداخت‌شده: ${rbMoney(d.paid_amount)}`, `   🔴 مانده: ${rbMoney(d.remaining)}`, ""));
-  out.push("━━━━━━━━━━━━━━━━━━", "🌐 برای مشاهده جزئیات بیشتر به سایت مراجعه کنید:", SITE_PUBLIC_URL);
+  else debts.forEach((d,i)=>out.push(
+    `${spFa(i+1)}. 📍 ${d.title || "بدون عنوان"}`,
+    `   📅 تاریخ برنامه: ${spJalali(d.event_date)}`,
+    `   💳 مبلغ بدهی: ${spMoney(d.amount)}`,
+    `   پرداخت‌شده: ${spMoney(d.paid_amount)}`,
+    `   🔴 مانده: ${spMoney(d.remaining)}`, ""
+  ));
+  out.push("━━━━━━━━━━━━━━━━━━","🌐 مشاهده جزئیات بیشتر و ورود به سامانه:",SITE_PUBLIC_URL);
   return out.join("\n");
 }
-function rbAdminReport(data) {
-  return ["📊 گزارش کلی سامانه مالی", "━━━━━━━━━━━━━━━━━━", `💰 مجموع کل مانده بدهی‌ها: ${rbMoney(data.total)}`, `🧾 تعداد بدهی‌های باز: ${rbFa(data.debtCount || 0)}`, `👥 تعداد حساب‌های فعال: ${rbFa(data.peopleCount || 0)}`, `📅 تعداد برنامه‌های فعال: ${rbFa(data.eventCount || 0)}`, "", "این آمار مستقیماً از سامانه مالی دریافت شده است.", "🌐 برای مشاهده جزئیات بیشتر به سایت مراجعه کنید:", SITE_PUBLIC_URL].join("\n");
+function spAdminReport(data) {
+  const a = data.admin || {};
+  return [
+    "📊 گزارش کلی سامانه مالی پایگاه شهدای گمنام",
+    "━━━━━━━━━━━━━━━━━━",
+    `💰 مجموع کل مانده بدهی‌ها: ${spMoney(a.total)}`,
+    `🧾 تعداد بدهی‌های باز: ${spFa(a.debtCount || 0)}`,
+    `👥 تعداد حساب‌های فعال: ${spFa(a.peopleCount || 0)}`,
+    `📅 تعداد برنامه‌های فعال: ${spFa(a.eventCount || 0)}`,
+    "",
+    "این آمار مستقیماً از دیتابیس اصلی سامانه دریافت شده است.",
+    "🌐 جزئیات بیشتر:", SITE_PUBLIC_URL
+  ].join("\n");
 }
-async function rbHome(chatId) {
-  const session = rubikaSessions.get(chatId);
-  if (!session) return rbSend(chatId, "👋 به ربات سامانه مالی پایگاه شهدای گمنام خوش آمدید.\n\nبرای مشاهده بدهی‌ها با شماره موبایل و رمز فعلی سایت وارد شوید.\n🔐 اطلاعات ورود را فقط در گفتگوی خصوصی ربات ارسال کنید.\n\n🌐 سایت: " + SITE_PUBLIC_URL, rbKeypad([[ ["🔐 ورود به حساب", "LOGIN"] ], [["🌐 ورود به سایت", "WEBSITE"]]]));
-  const role = session.user.role === "admin" ? "مدیر سامانه" : "کاربر";
-  let msg = `سلام ${session.user.name || "کاربر"} عزیز 🌷\nورود شما موفق بود. نوع حساب: ${role}\nاز دکمه‌های زیر استفاده کنید.\n🌐 جزئیات بیشتر: ${SITE_PUBLIC_URL}`;
-  if (session.user.mustChangePassword) msg += "\n⚠️ رمز اولیه حساب هنوز تغییر نکرده است؛ برای امنیت بیشتر آن را در سایت تغییر دهید.";
-  return rbSend(chatId, msg, rbMenu(session.user.role === "admin"));
+async function spHome(chatId) {
+  const link = await spGetLink(chatId);
+  if (!link?.user) {
+    return spSend(chatId,
+      "👋 به ربات سامانه مالی پایگاه شهدای گمنام خوش آمدید.\n\nبرای مشاهده بدهی‌ها با شماره موبایل و رمز فعلی ورود به سایت وارد شوید.\n🔐 ورود فقط در گفتگوی خصوصی ربات انجام می‌شود.\n\n🌐 سایت: " + SITE_PUBLIC_URL,
+      spKeyboard([[["🔐 ورود به حساب","login"]],[["🌐 ورود به سایت",null,SITE_PUBLIC_URL]]])
+    );
+  }
+  const role = link.user.role === "admin" ? "مدیر سامانه" : "کاربر";
+  let msg = `سلام ${link.user.name} عزیز 🌷\nورود شما موفق است. نوع حساب: ${role}\nاز دکمه‌های زیر استفاده کنید.`;
+  if (link.user.mustChangePassword) msg += "\n⚠️ رمز اولیه حساب هنوز تغییر نکرده است؛ برای امنیت بیشتر آن را در سایت تغییر دهید.";
+  return spSend(chatId,msg,spMenu(link.user.role === "admin"));
 }
-function rbFail(chatId) {
-  const f = rubikaFailures.get(chatId) || { count: 0, until: 0 };
-  f.count++;
-  if (f.count >= 5) { f.count = 0; f.until = Date.now() + 15*60*1000; }
-  rubikaFailures.set(chatId, f);
-}
-async function rbHandle(raw, kind) {
-  // ReceiveUpdate carries an Update object; ReceiveInlineMessage carries
-  // an InlineMessage object. They are distinct models in Rubika Bot API.
-  const update = kind === "update" ? (raw.update || raw) : null;
-  if (update && update.type && !["NewMessage", "StartedBot"].includes(update.type)) return;
-
-  const message = kind === "inline"
-    ? (raw.inline_message || raw)
-    : (update?.new_message || null);
-  const chatId = String((kind === "inline" ? message?.chat_id : update?.chat_id) || message?.chat_id || "");
+async function spHandleMessage(message) {
+  const chat = message.chat || {};
+  const chatId = String(chat.id || "");
   if (!chatId) return;
-
-  if (update?.type === "StartedBot" && !message) {
-    if (await rbIsPrivateChat(chatId)) return rbHome(chatId);
-    return;
+  if (chat.type !== "private") {
+    return spSend(chatId,"🔐 برای حفظ امنیت، ورود و مشاهده اطلاعات مالی فقط در گفتگوی خصوصی ربات امکان‌پذیر است.");
   }
-  if (!message) return;
-  if (message.sender_type && message.sender_type !== "User") return;
+  const text = String(message.text || "").trim();
+  const command = text.toLowerCase();
+  const link = await spGetLink(chatId);
 
-  // Never ask for credentials in groups or channels.
-  let isPrivate = false;
-  try { isPrivate = await rbIsPrivateChat(chatId); }
-  catch (e) {
-    console.error("Rubika getChat failed; refusing to process message", {
-      chatId, message: e.message, code: e.cause?.code || null
-    });
-    return;
+  if (["/start","start","شروع","منو","منوی اصلی","/menu"].includes(command)) return spHome(chatId);
+  if (["/login","ورود"].includes(command)) {
+    await spSetFlow(chatId,"phone");
+    return spSend(chatId,"🔐 شماره موبایل ثبت‌شده در سامانه را ارسال کنید.\nنمونه: 09123456789",spKeyboard([[["انصراف","cancel"]]]));
   }
-  if (!isPrivate) {
-    const warnKey = `non-private:${chatId}`;
-    if (!rubikaSeen.has(warnKey)) {
-      rubikaSeen.add(warnKey);
-      await rbSend(chatId, "🔒 برای حفظ امنیت اطلاعات مالی، ورود و مشاهده بدهی فقط در گفتگوی خصوصی با ربات امکان‌پذیر است.");
+  if (["/logout","خروج"].includes(command)) {
+    await spLogout(chatId);
+    return spSend(chatId,"از حساب خارج شدید.",spKeyboard([[["🔐 ورود مجدد","login"]],[["🌐 سایت",null,SITE_PUBLIC_URL]]]));
+  }
+
+  if (link?.flow_step) {
+    if (!link.flow_expires_at || new Date(link.flow_expires_at).getTime() < Date.now()) {
+      await spClearFlow(chatId);
+      return spSend(chatId,"زمان ورود به پایان رسید. دوباره دکمه ورود را بزنید.",spKeyboard([[["🔐 ورود","login"]]]));
     }
-    return;
-  }
-
-  const messageId = String(message.message_id || "");
-  if (messageId) {
-    const key = `${kind}:${messageId}`;
-    if (rubikaSeen.has(key)) return;
-    rubikaSeen.add(key);
-    if (rubikaSeen.size > 4000) rubikaSeen.clear();
-  }
-
-  const text = String(message.text || "");
-  const action = String(message.aux_data?.button_id || "").toUpperCase();
-  if (action === "CANCEL") { rubikaFlows.delete(chatId); return rbSend(chatId, "عملیات لغو شد.", rbMenu(rubikaSessions.get(chatId)?.user.role === "admin")); }
-  if (action === "LOGIN") { rubikaFlows.set(chatId,{step:"phone",created:Date.now()}); return rbSend(chatId,"🔐 شماره موبایل ثبت‌شده در سایت را ارسال کنید.\nنمونه: 09123456789\nاطلاعات را فقط در گفتگوی خصوصی ربات ارسال کنید.",rbKeypad([[ ["انصراف","CANCEL"] ]])); }
-  if (action === "WEBSITE") return rbSend(chatId,"🌐 برای ورود و مشاهده جزئیات کامل به سایت مراجعه کنید:\n"+SITE_PUBLIC_URL);
-  if (action === "LOGOUT" || ["/logout","خروج"].includes(text.trim().toLowerCase())) { rbClose(chatId); return rbSend(chatId,"از حساب خارج شدید.",rbKeypad([[ ["🔐 ورود مجدد","LOGIN"] ],[["🌐 سایت","WEBSITE"]]])); }
-  if (["MY_DEBTS","REFRESH","ADMIN_TOTAL"].includes(action)) {
-    const result = await rbDashboard(chatId);
-    if (result.error) return rbSend(chatId,result.error,rbKeypad([[ ["🔐 ورود","LOGIN"] ]]));
-    if (action === "ADMIN_TOTAL") {
-      if (result.session.user.role !== "admin") return rbSend(chatId,"⛔ این بخش فقط برای مدیران سامانه فعال است.");
-      return rbSend(chatId,rbAdminReport(result.data),rbMenu(true));
+    if (link.flow_step === "phone") {
+      const phone = phoneNorm(text);
+      if (phone.length < 10 || phone.length > 13) return spSend(chatId,"شماره موبایل معتبر نیست؛ دوباره وارد کنید.");
+      await spSetFlow(chatId,"password",phone);
+      await spDeleteIncoming(chatId,message.message_id);
+      return spSend(chatId,"اکنون رمز فعلی ورود به سایت را ارسال کنید.\nاگر رمز سایت را تغییر داده‌اید، همان رمز جدید را وارد کنید.\n\n⚠️ پس از دریافت رمز، ربات تلاش می‌کند پیام آن را از گفتگو حذف کند.",spKeyboard([[["انصراف","cancel"]]]));
     }
-    return rbSend(chatId,rbMyReport(result.session,result.data),rbMenu(result.session.user.role === "admin"));
-  }
-
-  const flow = rubikaFlows.get(chatId);
-  if (flow) {
-    if (Date.now() - flow.created > 10*60*1000) { rubikaFlows.delete(chatId); return rbSend(chatId,"زمان ورود به پایان رسید. دوباره تلاش کنید.",rbKeypad([[ ["🔐 ورود","LOGIN"] ]])); }
-    if (flow.step === "phone") {
-      const phone = rbDigits(text).replace(/\D/g, "");
-      if (phone.length < 10 || phone.length > 13) return rbSend(chatId,"شماره موبایل معتبر نیست؛ دوباره وارد کنید.");
-      flow.step = "password"; flow.phone = phone; flow.created = Date.now();
-      return rbSend(chatId,"اکنون رمز فعلی ورود به سایت را ارسال کنید. اگر رمز سایت را تغییر داده‌اید، همان رمز جدید را وارد کنید.\n⚠️ رمز را در گروه ارسال نکنید.",rbKeypad([[ ["انصراف","CANCEL"] ]]));
-    }
-    if (flow.step === "password") {
-      const failure = rubikaFailures.get(chatId);
-      if (failure?.until > Date.now()) return rbSend(chatId,`ورود موقتاً محدود است؛ حدود ${rbFa(Math.ceil((failure.until-Date.now())/60000))} دقیقه دیگر تلاش کنید.`);
-      rubikaFlows.delete(chatId);
-      try {
-        const result = await rbSiteLogin(chatId,flow.phone,text);
-        if (result.error) { rbFail(chatId); return rbSend(chatId,result.error+"\nبرای تلاش دوباره دکمه ورود را بزنید.",rbKeypad([[ ["🔐 تلاش دوباره","LOGIN"] ]])); }
-        rubikaFailures.delete(chatId);
-        const session = rubikaSessions.get(chatId);
-        await rbSend(chatId,"✅ ورود با موفقیت انجام شد.",rbMenu(session.user.role === "admin"));
-        await rbSend(chatId,rbMyReport(session,result.data),rbMenu(session.user.role === "admin"));
-        if (session.user.mustChangePassword) await rbSend(chatId,"⚠️ رمز اولیه حساب هنوز تغییر نکرده است. پیشنهاد می‌شود آن را در سایت تغییر دهید:\n"+SITE_PUBLIC_URL);
-      } catch (e) { console.error("Rubika site login failed:",e.message); await rbSend(chatId,"ارتباط با سایت برقرار نشد یا پاسخ نامعتبر بود. چند دقیقه دیگر دوباره تلاش کنید."); }
+    if (link.flow_step === "password") {
+      const lock = link.locked_until && new Date(link.locked_until).getTime() > Date.now();
+      await spDeleteIncoming(chatId,message.message_id);
+      if (lock) return spSend(chatId,`ورود موقتاً محدود است؛ حدود ${spFa(Math.ceil((new Date(link.locked_until).getTime()-Date.now())/60000))} دقیقه دیگر تلاش کنید.`);
+      const result = await spLogin(chatId,link.pending_phone,text);
+      if (result.error) return spSend(chatId,result.error+"\nبرای تلاش دوباره، دکمه ورود را بزنید.",spKeyboard([[["🔐 تلاش دوباره","login"]]]));
+      const data = await spGetDashboard(result.user.id);
+      if (data.error) return spSend(chatId,data.error);
+      await spSend(chatId,"✅ ورود با موفقیت انجام شد.",spMenu(result.user.role === "admin"));
+      await spSend(chatId,spMyReport(data),spMenu(result.user.role === "admin"));
+      if (result.user.mustChangePassword) await spSend(chatId,"⚠️ رمز اولیه حساب هنوز تغییر نکرده است. پیشنهاد می‌شود آن را در سایت تغییر دهید:\n"+SITE_PUBLIC_URL);
       return;
     }
   }
-
-  const command = text.trim().toLowerCase();
-  if (["/start","start","شروع","منو","منوی اصلی","/menu"].includes(command)) return rbHome(chatId);
-  if (["/login","ورود"].includes(command)) { rubikaFlows.set(chatId,{step:"phone",created:Date.now()}); return rbSend(chatId,"شماره موبایل ثبت‌شده در سایت را ارسال کنید.",rbKeypad([[ ["انصراف","CANCEL"] ]])); }
-  if (["/help","راهنما"].includes(command)) return rbSend(chatId,"راهنمای ربات:\n۱) ورود با شماره موبایل و رمز فعلی سایت\n۲) مشاهده مجموع و جزئیات بدهی خود\n۳) مدیران می‌توانند مجموع بدهی کل را ببینند\n🌐 جزئیات بیشتر: "+SITE_PUBLIC_URL,rbKeypad([[ ["🔐 ورود","LOGIN"] ],[["🌐 سایت","WEBSITE"]]]));
-  if (!rubikaSessions.has(chatId)) return rbHome(chatId);
-  return rbSend(chatId,"از دکمه‌های زیر استفاده کنید.",rbMenu(rubikaSessions.get(chatId).user.role === "admin"));
+  if (["راهنما","/help"].includes(command)) {
+    return spSend(chatId,"راهنمای ربات:\n۱) ورود با شماره موبایل و رمز فعلی سایت\n۲) مشاهده مجموع و جزئیات بدهی خود\n۳) مدیران می‌توانند مجموع بدهی کل را ببینند\n🌐 جزئیات بیشتر: "+SITE_PUBLIC_URL,
+      spKeyboard([[["🔐 ورود","login"]],[["🌐 سایت",null,SITE_PUBLIC_URL]]]));
+  }
+  return spHome(chatId);
 }
-function rbWebhookHandler(kind) {
-  return (req,res) => {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    console.log("Rubika webhook received", {
-      endpoint: kind,
-      topLevelKeys: Object.keys(body),
-      updateType: body.update?.type || body.type || null,
-      hasNewMessage: !!(body.update?.new_message || body.new_message),
-      hasInlineMessage: !!(body.inline_message || (kind === "inline" && body.message))
-    });
-    // Acknowledge quickly; process asynchronously to prevent webhook retries.
-    res.status(200).json({ status: "ok" });
-    setImmediate(() => rbHandle(body,kind).catch(e=>console.error("Rubika webhook processing failed:", {
-      endpoint: kind, message: e.message, name: e.name, code: e.cause?.code || null
-    })));
-  };
+async function spHandleCallback(query) {
+  const callbackId = query.id;
+  const message = query.message || {};
+  const chat = message.chat || {};
+  const chatId = String(chat.id || "");
+  if (callbackId) {
+    spApi("answerCallbackQuery",{callback_query_id:String(callbackId)}).catch(e=>console.warn("Soroush callback acknowledgement failed:",e.message));
+  }
+  if (!chatId) return;
+  if (chat.type !== "private") return;
+  const action = String(query.data || "").toLowerCase();
+  if (action === "cancel") {
+    await spClearFlow(chatId);
+    const link = await spGetLink(chatId);
+    return spSend(chatId,"عملیات لغو شد.",spMenu(link?.user?.role === "admin"));
+  }
+  if (action === "login") {
+    await spSetFlow(chatId,"phone");
+    return spSend(chatId,"🔐 شماره موبایل ثبت‌شده در سامانه را ارسال کنید.\nاطلاعات ورود را فقط در گفتگوی خصوصی ربات ارسال کنید.",spKeyboard([[["انصراف","cancel"]]]));
+  }
+  if (action === "logout") {
+    await spLogout(chatId);
+    return spSend(chatId,"از حساب خارج شدید.",spKeyboard([[["🔐 ورود مجدد","login"]],[["🌐 سایت",null,SITE_PUBLIC_URL]]]));
+  }
+  if (action === "website") return spSend(chatId,"🌐 ورود و مشاهده جزئیات کامل:\n"+SITE_PUBLIC_URL);
+  if (["my_debts","refresh","admin_total"].includes(action)) {
+    const link = await spGetLink(chatId);
+    if (!link?.user) return spSend(chatId,"ابتدا وارد حساب خود شوید.",spKeyboard([[["🔐 ورود","login"]]]));
+    const data = await spGetDashboard(link.user.id);
+    if (data.error) return spSend(chatId,data.error,spKeyboard([[["🔐 ورود","login"]]]));
+    if (action === "admin_total") {
+      if (data.user.role !== "admin") return spSend(chatId,"⛔ این بخش فقط برای مدیران سامانه فعال است.");
+      return spSend(chatId,spAdminReport(data),spMenu(true));
+    }
+    return spSend(chatId,spMyReport(data),spMenu(data.user.role === "admin"));
+  }
 }
-if (RUBIKA_TOKEN) {
-  app.post(`/api/rubika/${RUBIKA_WEBHOOK_KEY}/update`, rbWebhookHandler("update"));
-  app.post(`/api/rubika/${RUBIKA_WEBHOOK_KEY}/inline`, rbWebhookHandler("inline"));
-}
-async function registerRubikaWebhooks() {
-  if (!RUBIKA_TOKEN) { console.log("Rubika bot disabled: RUBIKA_BOT_TOKEN is not configured."); return; }
-  const parsedSite = new URL(SITE_PUBLIC_URL);
-  if (parsedSite.protocol !== "https:") throw new Error("SITE_URL باید آدرس عمومی HTTPS باشد.");
-  const base = SITE_PUBLIC_URL + `/api/rubika/${RUBIKA_WEBHOOK_KEY}`;
-  console.log("Starting Rubika webhook registration", {
-    apiHost: (() => { try { return new URL(RUBIKA_API_BASE).host; } catch { return "invalid-api-base"; } })(),
-    siteHost: (() => { try { return new URL(SITE_PUBLIC_URL).host; } catch { return "invalid-site-url"; } })(),
-    tokenConfigured: true
+async function spWebhookHandler(req,res) {
+  // Acknowledge quickly. Soroush retries webhook deliveries when it receives a non-2xx response.
+  res.status(200).json({ ok:true });
+  const update = req.body || {};
+  setImmediate(async () => {
+    try {
+      if (update.update_id !== undefined && update.update_id !== null) {
+        const inserted = await pool.query(
+          "INSERT INTO soroush_bot_updates(update_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING update_id",
+          [String(update.update_id)]
+        );
+        if (!inserted.rowCount) return;
+      }
+      if (update.callback_query) await spHandleCallback(update.callback_query);
+      else if (update.message) await spHandleMessage(update.message);
+    } catch (e) {
+      console.error("Soroush webhook processing failed:",e.message);
+    }
   });
-  console.log("Checking Rubika bot token with getMe...");
-  await rbApi("getMe", {});
-  console.log("Rubika getMe succeeded; registering ReceiveUpdate...");
-  await rbApi("updateBotEndpoints", { url: base + "/update", type: "ReceiveUpdate" });
-  console.log("Rubika ReceiveUpdate endpoint registered; registering ReceiveInlineMessage...");
-  await rbApi("updateBotEndpoints", { url: base + "/inline", type: "ReceiveInlineMessage" });
-  console.log("Rubika webhook endpoints registered.");
+}
+if (SOROUSH_TOKEN && SOROUSH_WEBHOOK_PATH) {
+  app.post(SOROUSH_WEBHOOK_PATH, spWebhookHandler);
+}
+async function registerSoroushWebhook() {
+  if (!SOROUSH_TOKEN) {
+    console.log("Soroush bot disabled: SOROUSH_BOT_TOKEN is not configured.");
+    return;
+  }
+  if (!SITE_PUBLIC_URL.startsWith("https://")) throw new Error("SITE_URL باید آدرس HTTPS باشد.");
+  console.log("Checking Soroush Plus bot token and registering webhook...");
+  const me = await spApi("getMe",{});
+  console.log("Soroush Plus bot token verified.", {
+    botId: me.id ? String(me.id) : undefined,
+    username: me.username || undefined,
+    webhookHost: new URL(SITE_PUBLIC_URL).host
+  });
+  await spEnsureTables();
+  await spApi("setWebhook",{
+    url: SITE_PUBLIC_URL + SOROUSH_WEBHOOK_PATH,
+    max_connections: 20,
+    allowed_updates: JSON.stringify(["message","callback_query"])
+  });
+  console.log("Soroush Plus webhook registered successfully.");
 }
 // -------------------------------------------------------------------------------
-
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(500).json({ error: "خطای داخلی سرور." });
@@ -744,7 +828,7 @@ app.use((err, req, res, next) => {
 initDb().then(() => {
   const server = app.listen(process.env.PORT || 3000, () => {
     console.log("Samane Mali Paygah is running");
-    registerRubikaWebhooks().catch(err => console.error("Rubika webhook registration failed:", {
+    registerSoroushWebhook().catch(err => console.error("Soroush webhook setup failed:", {
       message: err.message, name: err.name, cause: err.cause ? {
         code: err.cause.code || null, name: err.cause.name || null, message: err.cause.message || null
       } : null, stack: err.stack

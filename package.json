@@ -11,6 +11,7 @@
   },
   "engines": { "node": ">=20" },
   "dependencies": {
+    "jalali-moment": "^3.3.11"
     "bcryptjs": "^2.4.3",
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.4.7",

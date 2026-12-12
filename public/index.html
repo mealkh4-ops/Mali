@@ -4,7 +4,6 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>بدهکاران | سامانه مدیریت بدهی</title>
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/persian-datepicker@1.2.0/dist/css/persian-datepicker.min.css">
 </head>
 <body>
 <div class="bg"></div>
@@ -38,64 +37,106 @@
 </section>
 <div id="toast" class="toast"></div>
 </main><footer>بدهکاران <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/persian-date@1.1.0/dist/persian-date.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/persian-datepicker@1.2.0/dist/js/persian-datepicker.min.js"></script>
 <style>
-  #eventDate { cursor: pointer; background: #fff; }
-  .jalali-date-wrap { display: flex; gap: 8px; align-items: center; }
-  .jalali-date-wrap input { flex: 1; min-width: 0; }
-  .datepicker-plot-area { z-index: 99999 !important; }
+  #eventDate { cursor:pointer; background:#fff; }
+  .jalali-date-wrap { display:flex; gap:8px; align-items:center; }
+  .jalali-date-wrap input { flex:1; min-width:0; }
+  .jalali-picker { position:absolute; z-index:99999; display:none; width: min(320px, calc(100vw - 40px)); padding:12px; background:#fff; border:1px solid #d9e0ea; border-radius:14px; box-shadow:0 12px 35px #0002; color:#1f2937; direction:rtl; }
+  .jalali-picker.open { display:block; }
+  .jalali-picker-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+  .jalali-picker-head button { border:0; background:#f1f5f9; border-radius:8px; padding:6px 11px; cursor:pointer; }
+  .jalali-picker-title { font-weight:700; }
+  .jalali-picker-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+  .jalali-picker-grid span { font-size:12px; color:#64748b; padding:5px 0; }
+  .jalali-picker-grid button { border:0; background:transparent; border-radius:8px; padding:8px 0; cursor:pointer; color:#1f2937; }
+  .jalali-picker-grid button:hover { background:#e8f1ff; }
+  .jalali-picker-grid button.today { outline:1px solid #2563eb; }
+  .jalali-picker-grid button.selected { background:#2563eb; color:#fff; }
+  .jalali-picker-grid button:disabled { visibility:hidden; }
 </style>
+<div id="jalaliPicker" class="jalali-picker" role="dialog" aria-label="انتخاب تاریخ شمسی">
+  <div class="jalali-picker-head"><button type="button" id="jalaliPrev" aria-label="ماه قبل">❯</button><strong id="jalaliMonthTitle" class="jalali-picker-title"></strong><button type="button" id="jalaliNext" aria-label="ماه بعد">❮</button></div>
+  <div id="jalaliGrid" class="jalali-picker-grid"></div>
+</div>
 <script>
 (function () {
-  let calendarReady = false;
+  const input = document.getElementById('eventDate');
+  const hidden = document.getElementById('eventDateGregorian');
+  const popup = document.getElementById('jalaliPicker');
+  const grid = document.getElementById('jalaliGrid');
+  const title = document.getElementById('jalaliMonthTitle');
+  if (!input || !hidden || !popup || !grid || !title) return;
 
-  function initEventCalendar() {
-    const input = document.getElementById('eventDate');
-    const hidden = document.getElementById('eventDateGregorian');
-    if (!input || !hidden || calendarReady) return;
-
-    if (!window.jQuery || !jQuery.fn.persianDatepicker || !window.persianDate) {
-      input.placeholder = 'تقویم بارگذاری نشد؛ اتصال اینترنت/CDN را بررسی کنید';
-      console.error('Persian datepicker dependencies did not load.');
-      return;
+  const fmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', { year:'numeric', month:'numeric', day:'numeric' });
+  const monthFmt = new Intl.DateTimeFormat('fa-IR-u-ca-persian', { month:'long' });
+  const weekdays = ['ش','ی','د','س','چ','پ','ج'];
+  const partsOf = d => {
+    const p = Object.fromEntries(fmt.formatToParts(d).map(x => [x.type, x.value]));
+    return { year:Number(p.year), month:Number(p.month), day:Number(p.day) };
+  };
+  const dateKey = d => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
+  const parseGregorian = value => {
+    if (!value) return null;
+    const [y,m,d] = value.split('-').map(Number);
+    return new Date(y,m-1,d,12);
+  };
+  function gregorianFirstDay(jy, jm) {
+    const guess = jy + 621;
+    const start = new Date(guess, 0, 1, 12);
+    for (let offset=-100; offset<=370; offset++) {
+      const d = new Date(start); d.setDate(start.getDate()+offset);
+      const p = partsOf(d);
+      if (p.year===jy && p.month===jm && p.day===1) return d;
     }
-
-    jQuery(input).persianDatepicker({
-      format: 'YYYY/MM/DD',
-      initialValue: false,
-      autoClose: true,
-      observer: true,
-      calendar: { persian: { locale: 'fa', leapYearMode: 'astronomical' } },
-      onSelect: function (unix) {
-        const gregorian = new persianDate(unix)
-          .toCalendar('gregorian')
-          .format('YYYY-MM-DD');
-        hidden.value = gregorian;
-      }
-    });
-
-    input.addEventListener('change', function () { hidden.value = ''; });
-    document.getElementById('openEventCalendar')?.addEventListener('click', function () {
-      input.focus();
-      input.click();
-    });
-    calendarReady = true;
+    return null;
   }
+  let shown = partsOf(new Date());
+  let selectedKey = '';
 
-  // تب «تعریف برنامه» ابتدا مخفی است؛ تقویم را بعد از نمایش تب راه‌اندازی می‌کنیم.
-  const target = document.getElementById('tab-events');
-  if (target && window.MutationObserver) {
-    new MutationObserver(function () {
-      if (!target.classList.contains('hidden')) setTimeout(initEventCalendar, 50);
-    }).observe(target, { attributes: true, attributeFilter: ['class'] });
+  function render() {
+    const first = gregorianFirstDay(shown.year, shown.month);
+    if (!first) { title.textContent='خطا در ساخت تقویم'; return; }
+    title.textContent = monthFmt.format(first) + ' ' + shown.year;
+    grid.innerHTML = '';
+    weekdays.forEach(w => { const el=document.createElement('span'); el.textContent=w; grid.appendChild(el); });
+    const offset = (first.getDay()+1)%7; // هفته از شنبه
+    for (let i=0; i<42; i++) {
+      const d = new Date(first); d.setDate(first.getDate()+i-offset);
+      const jp = partsOf(d);
+      const b = document.createElement('button');
+      b.type='button'; b.textContent = jp.day;
+      if (jp.month!==shown.month || jp.year!==shown.year) b.disabled=true;
+      if (dateKey(d)===dateKey(new Date())) b.classList.add('today');
+      if (dateKey(d)===selectedKey) b.classList.add('selected');
+      b.addEventListener('click', () => {
+        input.value = jp.year + '/' + String(jp.month).padStart(2,'0') + '/' + String(jp.day).padStart(2,'0');
+        hidden.value = dateKey(d);
+        selectedKey = hidden.value;
+        close();
+      });
+      grid.appendChild(b);
+    }
   }
-
-  document.addEventListener('DOMContentLoaded', function () {
-    document.getElementById('openEventCalendar')?.addEventListener('click', initEventCalendar);
-    setTimeout(initEventCalendar, 300);
-  });
+  function position() {
+    const r=input.getBoundingClientRect();
+    popup.style.top=(window.scrollY+r.bottom+6)+'px';
+    popup.style.left=Math.max(12, Math.min(window.scrollX+r.left, window.scrollX+window.innerWidth-popup.offsetWidth-12))+'px';
+  }
+  function open() {
+    const chosen=parseGregorian(hidden.value);
+    shown=partsOf(chosen || new Date());
+    selectedKey=hidden.value || '';
+    render(); popup.classList.add('open'); position();
+  }
+  function close(){ popup.classList.remove('open'); }
+  document.getElementById('openEventCalendar').addEventListener('click', open);
+  input.addEventListener('click', open);
+  input.addEventListener('keydown', e => { if(e.key==='Enter' || e.key===' ') { e.preventDefault(); open(); } });
+  document.getElementById('jalaliPrev').addEventListener('click', () => { shown.month--; if(shown.month<1){shown.month=12;shown.year--;} render(); position(); });
+  document.getElementById('jalaliNext').addEventListener('click', () => { shown.month++; if(shown.month>12){shown.month=1;shown.year++;} render(); position(); });
+  document.addEventListener('click', e => { if(!popup.contains(e.target) && e.target!==input && e.target.id!=='openEventCalendar') close(); });
+  window.addEventListener('resize', () => { if(popup.classList.contains('open')) position(); });
+  window.addEventListener('scroll', () => { if(popup.classList.contains('open')) position(); }, true);
 })();
 </script>
 <script src="/app.js"></script>

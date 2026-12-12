@@ -2,7 +2,9 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>بدهکاران | سامانه مدیریت بدهی</title><link rel="stylesheet" href="/style.css">
+<title>بدهکاران | سامانه مدیریت بدهی</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/persian-datepicker@1.2.0/dist/css/persian-datepicker.min.css">
 </head>
 <body>
 <div class="bg"></div>
@@ -26,12 +28,40 @@
     <div class="stats"><div class="stat"><span>مجموع مانده بدهی‌ها</span><strong id="adminTotal">۰</strong><small>تومان</small></div><div class="stat"><span>تعداد افراد</span><strong id="peopleCount">۰</strong></div><div class="stat"><span>برنامه‌های فعال</span><strong id="eventCount">۰</strong></div></div>
     <div class="tabs"><button class="tab active" data-tab="debts">گزارش بدهی‌ها</button><button class="tab" data-tab="events">تعریف برنامه</button><button class="tab" data-tab="assign">ثبت بدهی</button><button class="tab" data-tab="excel">ورود اکسل</button></div>
     <section id="tab-debts" class="tab-panel card"><div class="section-title"><h2>فهرست بدهکاران</h2><button id="export" class="btn secondary">خروجی اکسل</button></div><div class="table-wrap"><table><thead><tr><th>نام</th><th>موبایل</th><th>برنامه</th><th>مبلغ</th><th>پرداخت</th><th>مانده</th><th>عملیات</th></tr></thead><tbody id="debtRows"></tbody></table></div><h3>ابربدهکاران</h3><div id="topDebtors" class="stack compact"></div></section>
-    <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ<input name="date" type="date" required></label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><div id="eventList" class="stack"></div></section>
+    <section id="tab-events" class="tab-panel card hidden"><h2>تعریف برنامه جدید</h2><form id="eventForm" class="form-grid"><label>عنوان برنامه<input name="title" required placeholder="مثلاً اردوی فرهنگی"></label><label>تاریخ برنامه
+      <input id="eventDate" type="text" placeholder="سال/ماه/روز" autocomplete="off" required>
+      <input name="date" id="eventDateGregorian" type="hidden">
+    </label><label>مبلغ پیش‌فرض (تومان)<input name="amount" type="number" min="0" required></label><label>توضیحات<input name="description"></label><button class="btn primary">ثبت برنامه</button></form><h3>برنامه‌های ثبت‌شده</h3><div id="eventList" class="stack"></div></section>
     <section id="tab-assign" class="tab-panel card hidden"><h2>ثبت بدهی برای فرد</h2><form id="debtForm"><label>جست‌وجوی نام یا شماره موبایل</label><input id="personSearch" autocomplete="off" placeholder="نام فرد را تایپ کنید..."><div id="suggestions" class="suggestions"></div><input type="hidden" name="personId" id="personId"><label>انتخاب برنامه</label><select name="eventId" id="eventSelect" required></select><label>مبلغ بدهی (تومان)</label><input name="amount" type="number" min="0" required><label>توضیحات</label><input name="note"><button class="btn primary">ثبت بدهی</button></form><p id="assignMsg" class="muted"></p></section>
     <section id="tab-excel" class="tab-panel card hidden"><h2>ورود اطلاعات افراد از اکسل</h2><p class="muted">فایل باید شامل ستون‌های نام و نام خانوادگی، شماره موبایل و کد ملی باشد. ردیف اول عنوان ستون‌ها باشد.</p><a class="btn secondary" href="/api/admin/template">دریافت قالب اکسل</a><form id="excelForm" class="upload"><input type="file" name="file" accept=".xlsx,.xls" required><button class="btn primary">بارگذاری و ثبت افراد</button></form><p id="excelMsg"></p></section>
   </div>
 </section>
 <div id="toast" class="toast"></div>
 </main><footer>بدهکاران <span>•</span> مدیریت شفاف و ساده تعهدات مالی</footer>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/persian-date@1.1.0/dist/persian-date.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/persian-datepicker@1.2.0/dist/js/persian-datepicker.min.js"></script>
+<script>
+  $(function () {
+    const $date = $('#eventDate');
+    const $gregorian = $('#eventDateGregorian');
+
+    $date.persianDatepicker({
+      format: 'YYYY/MM/DD',
+      initialValue: false,
+      autoClose: true,
+      onSelect: function (unix) {
+        const gregorian = new persianDate(unix)
+          .toCalendar('gregorian')
+          .format('YYYY-MM-DD');
+        $gregorian.val(gregorian);
+      }
+    });
+
+    $date.on('input', function () {
+      $gregorian.val('');
+    });
+  });
+</script>
 <script src="/app.js"></script>
 </body></html>

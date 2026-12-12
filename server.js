@@ -42,6 +42,7 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS people (
       id BIGSERIAL PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
       national_id_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin')),
+      is_admin BOOLEAN NOT NULL DEFAULT FALSE,
       must_change_password BOOLEAN NOT NULL DEFAULT TRUE, active BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -62,6 +63,8 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS debts_event_idx ON debts(event_id);
   `);
   // Migrations for databases created by earlier versions.
+  await pool.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`UPDATE people SET is_admin=(role='admin') WHERE is_admin=FALSE AND role='admin'`);
   await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_legacy BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS events_single_legacy_idx ON events(is_legacy) WHERE is_legacy=TRUE`);
   await pool.query(`INSERT INTO events(title,event_date,default_amount,description,is_legacy,active)
@@ -77,12 +80,12 @@ async function requireAdmin(req, res, next) {
   if (!req.session.user || req.session.user.role !== "admin")
     return res.status(403).json({ error: "دسترسی مدیر لازم است." });
   try {
-    const q = await pool.query("SELECT active FROM people WHERE id=$1 AND role='admin'", [req.session.user.id]);
-    if (!q.rowCount || !q.rows[0].active) return res.status(403).json({ error: "دسترسی مدیریتی این حساب غیرفعال شده است." });
+    const q = await pool.query("SELECT active,is_admin FROM people WHERE id=$1", [req.session.user.id]);
+    if (!q.rowCount || !q.rows[0].active || !q.rows[0].is_admin) return res.status(403).json({ error: "دسترسی مدیریتی این حساب غیرفعال شده است." });
     next();
   } catch (e) { next(e); }
 }
-const publicUser = u => ({ id: u.id, name: u.full_name, phone: u.phone, role: u.role, mustChangePassword: u.must_change_password });
+const publicUser = u => ({ id: u.id, name: u.full_name, phone: u.phone, role: (u.is_admin || u.role === 'admin') ? 'admin' : 'user', mustChangePassword: u.must_change_password });
 
 app.post("/api/auth/login", async (req, res) => {
   try {
@@ -113,8 +116,8 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
   const uid = req.session.user.id;
   const isAdmin = req.session.user.role === "admin";
   if (isAdmin) {
-    const activeAdmin = await pool.query("SELECT active FROM people WHERE id=$1 AND role='admin'", [uid]);
-    if (!activeAdmin.rowCount || !activeAdmin.rows[0].active)
+    const activeAdmin = await pool.query("SELECT active,is_admin FROM people WHERE id=$1", [uid]);
+    if (!activeAdmin.rowCount || !activeAdmin.rows[0].active || !activeAdmin.rows[0].is_admin)
       return res.status(403).json({ error: "دسترسی مدیریتی این حساب غیرفعال شده است." });
   }
   if (!isAdmin) {
@@ -129,22 +132,26 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
   }
   const [sum, people, events, top] = await Promise.all([
     pool.query("SELECT COALESCE(SUM(amount-paid_amount),0) AS total, COUNT(*) AS debt_count FROM debts"),
-    pool.query("SELECT COUNT(*) AS count FROM people WHERE role='user' AND active=TRUE"),
+    pool.query("SELECT COUNT(*) AS count FROM people WHERE active=TRUE"),
     pool.query("SELECT COUNT(*) AS count FROM events WHERE active=TRUE AND is_legacy=FALSE"),
     pool.query(`SELECT p.id,p.full_name,p.phone,COALESCE(SUM(d.amount-d.paid_amount),0) AS total
-      FROM people p JOIN debts d ON d.person_id=p.id WHERE p.role='user'
+      FROM people p JOIN debts d ON d.person_id=p.id WHERE p.active=TRUE
       GROUP BY p.id ORDER BY total DESC LIMIT 10`)
   ]);
+  const mine = await pool.query(`SELECT d.id,e.title,CASE WHEN e.is_legacy THEN NULL ELSE e.event_date END AS event_date,
+    d.amount,d.paid_amount,(d.amount-d.paid_amount) AS remaining,d.note
+    FROM debts d JOIN events e ON e.id=d.event_id WHERE d.person_id=$1 ORDER BY e.event_date DESC,d.id DESC`, [uid]);
   res.json({ total: Number(sum.rows[0].total), debtCount: Number(sum.rows[0].debt_count),
-    peopleCount: Number(people.rows[0].count), eventCount: Number(events.rows[0].count), topDebtors: top.rows });
+    peopleCount: Number(people.rows[0].count), eventCount: Number(events.rows[0].count), topDebtors: top.rows,
+    myDebts: mine.rows, myTotal: mine.rows.reduce((a,x)=>a+Number(x.remaining),0) });
 });
 
 app.get("/api/people/search", requireAdmin, async (req, res) => {
   const term = String(req.query.q || "").trim();
   if (term.length < 1) return res.json([]);
   const q = await pool.query(`SELECT id,full_name,phone FROM people
-    WHERE role='user' AND active=TRUE AND (full_name ILIKE $1 OR phone LIKE $2)
-    ORDER BY full_name LIMIT 12`, [`%${term}%`, `%${digits(term)}%`]);
+    WHERE active=TRUE AND (full_name ILIKE $1 OR ($2 <> '' AND phone LIKE $2))
+    ORDER BY full_name LIMIT 12`, [`%${term}%`, digits(term) ? `%${digits(term)}%` : '']);
   res.json(q.rows);
 });
 
@@ -186,22 +193,27 @@ app.delete("/api/events/:id", requireAdmin, async (req, res) => {
 
 app.post("/api/debts", requireAdmin, async (req, res) => {
   const personId = Number(req.body.personId);
-  const amount = money(req.body.amount);
   const requestedEvent = String(req.body.eventId || "");
-  if (!personId || !requestedEvent) return res.status(400).json({ error: "فرد و برنامه را انتخاب کنید." });
-  if (requestedEvent === "legacy" && amount <= 0)
-    return res.status(400).json({ error: "برای بدهی گذشته، مبلغی بیشتر از صفر وارد کنید." });
+  if (!Number.isInteger(personId) || personId <= 0 || !requestedEvent)
+    return res.status(400).json({ error: "فرد و برنامه را انتخاب کنید." });
   try {
-    let eventId;
+    const person = await pool.query("SELECT id FROM people WHERE id=$1 AND active=TRUE", [personId]);
+    if (!person.rowCount) return res.status(400).json({ error: "فرد انتخاب‌شده معتبر نیست." });
+    let eventId, amount;
     if (requestedEvent === "legacy") {
+      amount = money(req.body.amount);
+      if (amount <= 0) return res.status(400).json({ error: "برای بدهی گذشته، مبلغی بیشتر از صفر وارد کنید." });
       const legacy = await pool.query("SELECT id FROM events WHERE is_legacy=TRUE AND active=TRUE LIMIT 1");
       if (!legacy.rowCount) return res.status(500).json({ error: "گزینه بدهی گذشته در سامانه پیدا نشد." });
       eventId = legacy.rows[0].id;
     } else {
       eventId = Number(requestedEvent);
       if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: "برنامه انتخاب‌شده معتبر نیست." });
-      const event = await pool.query("SELECT id FROM events WHERE id=$1 AND active=TRUE AND is_legacy=FALSE", [eventId]);
+      const event = await pool.query("SELECT id,default_amount FROM events WHERE id=$1 AND active=TRUE AND is_legacy=FALSE", [eventId]);
       if (!event.rowCount) return res.status(400).json({ error: "برنامه انتخاب‌شده معتبر نیست." });
+      // For regular events, the amount is always taken from the event definition.
+      amount = Number(event.rows[0].default_amount);
+      if (amount <= 0) return res.status(400).json({ error: "مبلغ پیش‌فرض این برنامه صفر است؛ ابتدا مبلغ برنامه را اصلاح کنید." });
     }
     const q = await pool.query(`INSERT INTO debts(person_id,event_id,amount,note) VALUES($1,$2,$3,$4)
       ON CONFLICT(person_id,event_id) DO UPDATE SET amount=EXCLUDED.amount,note=EXCLUDED.note
@@ -230,37 +242,52 @@ app.delete("/api/admin/debts/:id", requireAdmin, async (req, res) => {
 
 app.get("/api/admin/managers", requireAdmin, async (req, res) => {
   const q = await pool.query(`SELECT id,full_name,phone,active,created_at
-    FROM people WHERE role='admin' ORDER BY active DESC,full_name`);
+    FROM people WHERE is_admin=TRUE ORDER BY active DESC,full_name`);
   res.json(q.rows);
+});
+app.post("/api/admin/managers", requireAdmin, async (req, res) => {
+  const personId = Number(req.body.personId);
+  if (!Number.isInteger(personId) || personId <= 0) return res.status(400).json({ error: "ابتدا یک فرد را انتخاب کنید." });
+  const q = await pool.query(`UPDATE people SET is_admin=TRUE,role='admin'
+    WHERE id=$1 AND active=TRUE AND is_admin=FALSE RETURNING id,full_name,phone,active,created_at`, [personId]);
+  if (!q.rowCount) return res.status(400).json({ error: "این فرد پیدا نشد، غیرفعال است یا از قبل مدیر است." });
+  res.json(q.rows[0]);
 });
 app.delete("/api/admin/managers/:id", requireAdmin, async (req, res) => {
   const managerId = Number(req.params.id);
   if (!Number.isInteger(managerId) || managerId <= 0) return res.status(400).json({ error: "شناسه مدیر نامعتبر است." });
-  if (managerId === Number(req.session.user.id)) return res.status(400).json({ error: "امکان حذف حساب مدیری که با آن وارد شده‌اید وجود ندارد." });
+  if (managerId === Number(req.session.user.id)) return res.status(400).json({ error: "برای حذف دسترسی خودتان، ابتدا با حساب مدیر دیگری وارد شوید." });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT id FROM people WHERE role='admin' AND active=TRUE ORDER BY id FOR UPDATE");
-    const target = await client.query("SELECT id,active FROM people WHERE id=$1 AND role='admin'", [managerId]);
-    if (!target.rowCount || !target.rows[0].active) {
-      await client.query("ROLLBACK");
-      return res.status(404).json({ error: "مدیر فعال پیدا نشد." });
-    }
-    const count = await client.query("SELECT COUNT(*)::int AS count FROM people WHERE role='admin' AND active=TRUE");
-    if (Number(count.rows[0].count) <= 1) {
-      await client.query("ROLLBACK");
-      return res.status(400).json({ error: "حداقل یک مدیر فعال باید در سامانه باقی بماند." });
-    }
-    await client.query("UPDATE people SET active=FALSE WHERE id=$1", [managerId]);
+    await client.query("SELECT id FROM people WHERE is_admin=TRUE AND active=TRUE ORDER BY id FOR UPDATE");
+    const target = await client.query("SELECT id FROM people WHERE id=$1 AND is_admin=TRUE AND active=TRUE", [managerId]);
+    if (!target.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "مدیر فعال پیدا نشد." }); }
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM people WHERE is_admin=TRUE AND active=TRUE");
+    if (Number(count.rows[0].count) <= 1) { await client.query("ROLLBACK"); return res.status(400).json({ error: "حداقل یک مدیر فعال باید در سامانه باقی بماند." }); }
+    // Revoke only management privileges; keep the account active and all debts intact.
+    await client.query("UPDATE people SET is_admin=FALSE,role='user' WHERE id=$1", [managerId]);
     await client.query("COMMIT");
     res.json({ ok: true });
-  } catch (e) {
-    await client.query("ROLLBACK");
-    console.error(e);
-    res.status(500).json({ error: "حذف مدیر انجام نشد." });
-  } finally { client.release(); }
+  } catch (e) { await client.query("ROLLBACK"); console.error(e); res.status(500).json({ error: "حذف دسترسی مدیر انجام نشد." }); }
+  finally { client.release(); }
 });
 
+app.post("/api/admin/people", requireAdmin, async (req, res) => {
+  const name = String(req.body.fullName || "").trim();
+  const phone = phoneNorm(req.body.phone);
+  const nationalId = nationalNorm(req.body.nationalId);
+  if (!name || phone.length < 10 || !nationalId) return res.status(400).json({ error: "نام، شماره موبایل معتبر و کد ملی الزامی است." });
+  try {
+    const hash = await bcrypt.hash(nationalId, 12);
+    const q = await pool.query(`INSERT INTO people(full_name,phone,national_id_hash,role,is_admin,active)
+      VALUES($1,$2,$3,'user',FALSE,TRUE) RETURNING id,full_name,phone`, [name,phone,hash]);
+    res.json({ person: q.rows[0], message: "بدهکار با موفقیت اضافه شد. رمز اولیه ورود، کد ملی است." });
+  } catch (e) {
+    if (e.code === "23505") return res.status(409).json({ error: "این شماره موبایل قبلاً در سامانه ثبت شده است." });
+    console.error(e); res.status(500).json({ error: "افزودن بدهکار انجام نشد." });
+  }
+});
 app.post("/api/admin/import-people", requireAdmin, upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "فایل اکسل انتخاب نشده است." });
   try {
@@ -276,7 +303,7 @@ app.post("/api/admin/import-people", requireAdmin, upload.single("file"), async 
       const hash = await bcrypt.hash(nid, 12);
       const exists = await pool.query("SELECT id FROM people WHERE phone=$1", [phone]);
       if (exists.rowCount) {
-        await pool.query("UPDATE people SET full_name=$1,national_id_hash=$2,active=TRUE WHERE phone=$3 AND role='user'", [name,hash,phone]);
+        await pool.query("UPDATE people SET full_name=$1,national_id_hash=$2,active=TRUE WHERE phone=$3", [name,hash,phone]);
         updated++;
       } else {
         await pool.query("INSERT INTO people(full_name,phone,national_id_hash) VALUES($1,$2,$3)", [name,phone,hash]);

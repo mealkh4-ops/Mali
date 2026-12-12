@@ -53,7 +53,35 @@ async function loadAdmin(){
  await Promise.all([loadDebts(),loadEvents()]);
 }
 async function loadDebts(){const rows=await api("/api/admin/debts");$("#debtRows").innerHTML=rows.map(d=>`<tr><td>${esc(d.full_name)}</td><td>${esc(d.phone)}</td><td>${esc(d.title)}</td><td>${fmt(d.amount)}</td><td>${fmt(d.paid_amount)}</td><td class="money">${fmt(d.remaining)}</td><td><button class="btn secondary" onclick="payment(${d.id},${d.paid_amount})">ثبت پرداخت</button> <button class="btn ghost" onclick="removeDebt(${d.id})">حذف</button></td></tr>`).join("")||'<tr><td colspan="7">موردی وجود ندارد.</td></tr>'}
-async function payment(id,current){const v=prompt("مجموع پرداخت‌شده تا این لحظه (تومان):",current);if(v===null)return;try{await api(`/api/admin/debts/${id}/payment`,{method:"PATCH",body:JSON.stringify({paidAmount:v})});toast("پرداخت ثبت شد");await loadAdmin()}catch(e){toast(e.message)}}
+async function loadPeople(){
+ const rows=await api("/api/admin/people");
+ $("#peopleRows").innerHTML=rows.map(p=>`<tr>
+   <td>${esc(p.full_name)}</td><td dir="ltr">${esc(p.phone)}</td><td class="money">${money(p.remaining_total)}</td>
+   <td><span class="status-pill ${p.active?"":"off"}">${p.active?"فعال":"غیرفعال"}</span></td>
+   <td>${p.is_admin?"مدیر":"کاربر"}</td>
+   <td><div class="person-row-actions"><button type="button" class="btn secondary" data-edit-person="${p.id}" data-name="${esc(p.full_name)}" data-phone="${esc(p.phone)}">ویرایش</button>${p.active?`<button type="button" class="btn danger-btn" data-delete-person="${p.id}" data-name="${esc(p.full_name)}">حذف</button>`:""}</div></td>
+ </tr>`).join("")||'<tr><td colspan="6">هنوز فردی ثبت نشده است.</td></tr>';
+ document.querySelectorAll("[data-edit-person]").forEach(b=>b.addEventListener("click",()=>openPersonEdit(b.dataset.editPerson,b.dataset.name,b.dataset.phone)));
+ document.querySelectorAll("[data-delete-person]").forEach(b=>b.addEventListener("click",()=>deletePerson(b.dataset.deletePerson,b.dataset.name)));
+}
+function openPersonEdit(id,name,phone){
+ $("#editPersonId").value=id;$("#editPersonName").value=name;$("#editPersonPhone").value=phone;$("#editPersonPassword").value="";
+ $("#personEditDialog").showModal();
+}
+async function deletePerson(id,name){
+ if(!confirm(`حساب «${name}» غیرفعال شود؟ سوابق بدهی و پرداخت او برای گزارش‌های مالی حفظ خواهد شد.`))return;
+ try{const r=await api(`/api/admin/people/${id}`,{method:"DELETE"});toast(r.message||"حساب غیرفعال شد");await loadPeople();await loadAdmin()}catch(e){toast(e.message)}
+}
+$("#cancelPersonEdit").addEventListener("click",()=>$("#personEditDialog").close());
+$("#personEditForm").addEventListener("submit",async e=>{
+ e.preventDefault();const id=$("#editPersonId").value;
+ try{
+  const result=await api(`/api/admin/people/${id}`,{method:"PUT",body:JSON.stringify({fullName:$("#editPersonName").value,phone:$("#editPersonPhone").value,newPassword:$("#editPersonPassword").value})});
+  $("#personEditDialog").close();toast(result.passwordReset?"اطلاعات و رمز جدید ذخیره شد":"اطلاعات فرد ویرایش شد");await loadPeople();await loadAdmin();
+ }catch(err){toast(err.message)}
+});
+$("#refreshPeople").addEventListener("click",()=>loadPeople().catch(e=>toast(e.message)));
+async function payment(id,current){const v=prompt("مجموع پرداخت‌شده تا این لحظه (تومان):",current);if(v===null)return;try{const result=await api(`/api/admin/debts/${id}/payment`,{method:"PATCH",body:JSON.stringify({paidAmount:v})});toast(result.deleted?"بدهی تسویه شد و از فهرست بدهکاران حذف شد":"پرداخت ثبت شد");await loadAdmin()}catch(e){toast(e.message)}}
 async function removeDebt(id){if(!confirm("این بدهی حذف شود؟"))return;try{await api(`/api/admin/debts/${id}`,{method:"DELETE"});toast("بدهی حذف شد");await loadAdmin()}catch(e){toast(e.message)}}
 async function showEventDebtors(id,button){
  const box=$("#event-debtors-"+id);
@@ -88,7 +116,7 @@ $("#eventSelect").onchange=()=>{
 };
 let searchTimer;$("#personSearch").addEventListener("input",()=>{clearTimeout(searchTimer);const term=$("#personSearch").value.trim();$("#personId").value="";if(!term){$("#suggestions").innerHTML="";return}searchTimer=setTimeout(async()=>{try{const people=await api("/api/people/search?q="+encodeURIComponent(term));$("#suggestions").innerHTML=people.map(p=>`<div class="suggestion" data-id="${p.id}" data-name="${esc(p.full_name)}" data-phone="${esc(p.phone)}">${esc(p.full_name)} — ${esc(p.phone)}</div>`).join("")||'<div class="suggestion">فردی پیدا نشد.</div>';document.querySelectorAll(".suggestion[data-id]").forEach(el=>el.onclick=()=>{$("#personId").value=el.dataset.id;$("#personSearch").value=el.dataset.name+" — "+el.dataset.phone;$("#suggestions").innerHTML=""})}catch(e){toast(e.message)}},220)});
 $("#debtForm").addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.target);if(!f.get("personId"))return toast("ابتدا یک فرد را از پیشنهادها انتخاب کنید.");if(!f.get("eventId"))return toast("نوع بدهی یا برنامه را انتخاب کنید.");const legacy=f.get("eventId")==="legacy";if(legacy&&Number(f.get("amount"))<=0)return toast("مبلغ بدهی گذشته باید بیشتر از صفر باشد.");try{await api("/api/debts",{method:"POST",body:JSON.stringify({personId:f.get("personId"),eventId:f.get("eventId"),amount:legacy?f.get("amount"):null,note:f.get("note")})});toast("بدهی ثبت شد");e.target.reset();$("#personId").value="";$("#manualAmountField").classList.add("hidden");$("#manualDebtAmount").required=false;$("#amountHelp").textContent="ابتدا یک برنامه انتخاب کنید؛ مبلغ از مبلغ پیش‌فرض همان برنامه دریافت می‌شود.";await loadAdmin()}catch(err){toast(err.message)}});
-document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".tab-panel").forEach(x=>x.classList.add("hidden"));$("#tab-"+b.dataset.tab).classList.remove("hidden");if(b.dataset.tab==="managers")loadManagers().catch(e=>toast(e.message))});
+document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".tab-panel").forEach(x=>x.classList.add("hidden"));$("#tab-"+b.dataset.tab).classList.remove("hidden");if(b.dataset.tab==="managers")loadManagers().catch(e=>toast(e.message));if(b.dataset.tab==="people-list")loadPeople().catch(e=>toast(e.message))});
 async function loadManagers(){
  const rows=await api("/api/admin/managers");
  $("#managerList").innerHTML=rows.map(m=>`<div class="item manager-item"><div><strong>${esc(m.full_name)}</strong><small>${esc(m.phone)} · ${m.active?"حساب فعال":"حساب غیرفعال"}${Number(m.id)===Number(me.id)?" · حساب فعلی":""}</small></div><div class="manager-actions">${m.active&&Number(m.id)!==Number(me.id)?`<button class="btn danger-btn" type="button" data-manager-id="${m.id}" data-manager-name="${esc(m.full_name)}">حذف دسترسی مدیریت</button>`:`<span class="muted">${Number(m.id)===Number(me.id)?"مدیر فعلی":"حساب غیرفعال"}</span>`}</div></div>`).join("")||'<p class="muted">مدیری ثبت نشده است.</p>';

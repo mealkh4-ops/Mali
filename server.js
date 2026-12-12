@@ -489,11 +489,29 @@ function rbMenu(isAdmin=false) {
 }
 async function rbApi(method, payload={}) {
   if (!RUBIKA_TOKEN) throw new Error("RUBIKA_BOT_TOKEN تنظیم نشده است.");
-  const response = await fetch(`${RUBIKA_API_BASE}/${RUBIKA_TOKEN}/${method}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000)
-  });
-  const body = await response.json();
-  if (!response.ok || body.status !== "OK") throw new Error(`Rubika ${method} failed: ${body.status || response.status}`);
+  let response;
+  try {
+    response = await fetch(`${RUBIKA_API_BASE}/${RUBIKA_TOKEN}/${method}`, {
+      method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "PaygahMaliRubikaBot/1.1" },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(25000)
+    });
+  } catch (error) {
+    const cause = error.cause || {};
+    console.error(`Rubika network request failed (${method})`, {
+      apiHost: (() => { try { return new URL(RUBIKA_API_BASE).host; } catch { return "invalid-api-base"; } })(),
+      errorName: error.name, errorMessage: error.message,
+      causeCode: cause.code || null, causeName: cause.name || null,
+      causeMessage: cause.message || null
+    });
+    throw error;
+  }
+  const raw = await response.text();
+  let body;
+  try { body = JSON.parse(raw); }
+  catch { throw new Error(`Rubika ${method} returned non-JSON response (HTTP ${response.status}).`); }
+  if (!response.ok || body.status !== "OK") {
+    throw new Error(`Rubika ${method} rejected request: HTTP ${response.status}; status=${body.status || "missing"}; description=${body.description || body.message || "none"}`);
+  }
   return body.data || {};
 }
 async function rbSend(chatId, text, inlineKeypad) {
@@ -637,8 +655,16 @@ if (RUBIKA_TOKEN) {
 async function registerRubikaWebhooks() {
   if (!RUBIKA_TOKEN) { console.log("Rubika bot disabled: RUBIKA_BOT_TOKEN is not configured."); return; }
   const base = SITE_PUBLIC_URL + `/api/rubika/${RUBIKA_WEBHOOK_KEY}`;
+  console.log("Starting Rubika webhook registration", {
+    apiHost: (() => { try { return new URL(RUBIKA_API_BASE).host; } catch { return "invalid-api-base"; } })(),
+    siteHost: (() => { try { return new URL(SITE_PUBLIC_URL).host; } catch { return "invalid-site-url"; } })(),
+    tokenConfigured: true
+  });
+  console.log("Checking Rubika bot token with getMe...");
   await rbApi("getMe", {});
+  console.log("Rubika getMe succeeded; registering ReceiveUpdate...");
   await rbApi("updateBotEndpoints", { url: base + "/update", type: "ReceiveUpdate" });
+  console.log("Rubika ReceiveUpdate endpoint registered; registering ReceiveInlineMessage...");
   await rbApi("updateBotEndpoints", { url: base + "/inline", type: "ReceiveInlineMessage" });
   console.log("Rubika webhook endpoints registered.");
 }
@@ -652,6 +678,10 @@ app.use((err, req, res, next) => {
 initDb().then(() => {
   const server = app.listen(process.env.PORT || 3000, () => {
     console.log("Samane Mali Paygah is running");
-    registerRubikaWebhooks().catch(err => console.error("Rubika webhook registration failed:", err.message));
+    registerRubikaWebhooks().catch(err => console.error("Rubika webhook registration failed:", {
+      message: err.message, name: err.name, cause: err.cause ? {
+        code: err.cause.code || null, name: err.cause.name || null, message: err.cause.message || null
+      } : null, stack: err.stack
+    }));
   });
 }).catch(err => { console.error("Database initialization failed:", err); process.exit(1); });

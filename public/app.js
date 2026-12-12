@@ -1,21 +1,32 @@
 const $ = s => document.querySelector(s);
 const fmt = n => new Intl.NumberFormat("fa-IR").format(Number(n || 0));
 const money = n => fmt(n) + " تومان";
+
+// تبدیل تاریخ میلادی دریافتی از سرور به تاریخ شمسی برای نمایش
+function toJalali(date) {
+  if (!date) return "";
+
+  // تاریخ‌های DATE در PostgreSQL به شکل YYYY-MM-DD برمی‌گردند؛
+  // ساعت ظهر مانع جابه‌جایی روز به‌علت اختلاف منطقه زمانی می‌شود.
+  const value = String(date).slice(0, 10);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T12:00:00`)
+    : new Date(date);
+
+  if (Number.isNaN(d.getTime())) return "";
+
+  return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(d);
+}
 let me = null, events = [];
 async function api(url, opts={}) {
   const r = await fetch(url, { credentials:"same-origin", ...opts, headers:{ ...(opts.body instanceof FormData ? {} : {"Content-Type":"application/json"}), ...(opts.headers||{}) }});
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : r;
   if (!r.ok) throw new Error(data.error || "خطا در ارتباط با سرور");
   return data;
-}
-function toJalali(date) {
-  if (!date) return '';
-
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(new Date(date));
 }
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600)}
 function showLogin(){ $("#login").classList.remove("hidden");$("#app").classList.add("hidden");$("#logout").classList.add("hidden"); }
@@ -32,7 +43,7 @@ async function showApp(){
 $("#loginForm").addEventListener("submit",async e=>{e.preventDefault();$("#loginError").textContent="";const f=new FormData(e.target);try{const x=await api("/api/auth/login",{method:"POST",body:JSON.stringify({phone:f.get("phone"),password:f.get("password")})});me=x.user;e.target.reset();await showApp()}catch(err){$("#loginError").textContent=err.message}});
 $("#logout").onclick=async()=>{await api("/api/auth/logout",{method:"POST"});me=null;showLogin()};
 $("#changeForm").addEventListener("submit",async e=>{e.preventDefault();const p=new FormData(e.target).get("password");try{await api("/api/auth/change-password",{method:"POST",body:JSON.stringify({password:p})});me.mustChangePassword=false;$("#changeBox").classList.add("hidden");toast("رمز عبور با موفقیت تغییر کرد.")}catch(err){$("#changeError").textContent=err.message}});
-async function loadUser(){const d=await api("/api/dashboard");$("#userTotal").textContent=fmt(d.total);$("#debtCount").textContent=fmt(d.count)+" مورد";$("#userDebts").innerHTML=d.debts.length?d.debts.map(x=>`<div class="item"><div><strong>${esc(x.title)}</strong><small>${new Date(x.toJalali(event.event_date)).toLocaleDateString("fa-IR")} · ${esc(x.note||"")}</small></div><div class="money">${money(x.remaining)}<small>از ${money(x.amount)} · پرداخت: ${money(x.paid_amount)}</small></div></div>`).join(""):'<div class="item muted">در حال حاضر بدهی ثبت‌شده‌ای ندارید.</div>'}
+async function loadUser(){const d=await api("/api/dashboard");$("#userTotal").textContent=fmt(d.total);$("#debtCount").textContent=fmt(d.count)+" مورد";$("#userDebts").innerHTML=d.debts.length?d.debts.map(x=>`<div class="item"><div><strong>${esc(x.title)}</strong><small>${toJalali(x.event_date)} · ${esc(x.note||"")}</small></div><div class="money">${money(x.remaining)}<small>از ${money(x.amount)} · پرداخت: ${money(x.paid_amount)}</small></div></div>`).join(""):'<div class="item muted">در حال حاضر بدهی ثبت‌شده‌ای ندارید.</div>'}
 async function loadAdmin(){
  const d=await api("/api/dashboard");$("#adminTotal").textContent=fmt(d.total);$("#peopleCount").textContent=fmt(d.peopleCount);$("#eventCount").textContent=fmt(d.eventCount);
  $("#topDebtors").innerHTML=d.topDebtors.map((p,i)=>`<div class="item"><div><strong>${i+1}. ${esc(p.full_name)}</strong><small>${esc(p.phone)}</small></div><b class="money">${money(p.total)}</b></div>`).join("")||'<p class="muted">هنوز بدهی ثبت نشده است.</p>';
@@ -42,8 +53,36 @@ function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 async function loadDebts(){const rows=await api("/api/admin/debts");$("#debtRows").innerHTML=rows.map(d=>`<tr><td>${esc(d.full_name)}</td><td>${esc(d.phone)}</td><td>${esc(d.title)}</td><td>${fmt(d.amount)}</td><td>${fmt(d.paid_amount)}</td><td class="money">${fmt(d.remaining)}</td><td><button class="btn secondary" onclick="payment(${d.id},${d.paid_amount})">ثبت پرداخت</button> <button class="btn ghost" onclick="removeDebt(${d.id})">حذف</button></td></tr>`).join("")||'<tr><td colspan="7">موردی وجود ندارد.</td></tr>'}
 async function payment(id,current){const v=prompt("مجموع پرداخت‌شده تا این لحظه (تومان):",current);if(v===null)return;try{await api(`/api/admin/debts/${id}/payment`,{method:"PATCH",body:JSON.stringify({paidAmount:v})});toast("پرداخت ثبت شد");await loadAdmin()}catch(e){toast(e.message)}}
 async function removeDebt(id){if(!confirm("این بدهی حذف شود؟"))return;await api(`/api/admin/debts/${id}`,{method:"DELETE"});toast("بدهی حذف شد");await loadAdmin()}
-async function loadEvents(){events=await api("/api/events");$("#eventList").innerHTML=events.map(e=>`<div class="item"><div><strong>${esc(e.title)}</strong><small>${new Date(e.toJalali(event.event_date)).toLocaleDateString("fa-IR")}</small></div><b>${money(e.default_amount)}</b></div>`).join("")||'<p class="muted">برنامه‌ای تعریف نشده است.</p>';$("#eventSelect").innerHTML='<option value="">انتخاب برنامه...</option>'+events.map(e=>`<option value="${e.id}" data-amount="${e.default_amount}">${esc(e.title)} — ${money(e.default_amount)}</option>`).join("")}
-$("#eventForm").addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.target);try{await api("/api/events",{method:"POST",body:JSON.stringify({title:f.get("title"),date:f.get("date"),amount:f.get("amount"),description:f.get("description")})});e.target.reset();toast("برنامه ثبت شد");await loadAdmin()}catch(err){toast(err.message)}});
+async function loadEvents(){events=await api("/api/events");$("#eventList").innerHTML=events.map(e=>`<div class="item"><div><strong>${esc(e.title)}</strong><small>${toJalali(e.event_date)}</small></div><b>${money(e.default_amount)}</b></div>`).join("")||'<p class="muted">برنامه‌ای تعریف نشده است.</p>';$("#eventSelect").innerHTML='<option value="">انتخاب برنامه...</option>'+events.map(e=>`<option value="${e.id}" data-amount="${e.default_amount}">${esc(e.title)} — ${money(e.default_amount)}</option>`).join("")}
+$("#eventForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const gregorianDate = f.get("date");
+
+  if (!gregorianDate) {
+    toast("لطفاً تاریخ را از تقویم شمسی انتخاب کنید.");
+    return;
+  }
+
+  try {
+    await api("/api/events", {
+      method: "POST",
+      body: JSON.stringify({
+        title: f.get("title"),
+        date: gregorianDate,
+        amount: f.get("amount"),
+        description: f.get("description")
+      })
+    });
+
+    e.target.reset();
+    $("#eventDateGregorian").value = "";
+    toast("برنامه ثبت شد");
+    await loadAdmin();
+  } catch (err) {
+    toast(err.message);
+  }
+});
 $("#eventSelect").onchange=()=>{$("#debtForm [name=amount]").value=$("#eventSelect").selectedOptions[0]?.dataset.amount||""};
 let searchTimer;$("#personSearch").addEventListener("input",()=>{clearTimeout(searchTimer);const term=$("#personSearch").value.trim();$("#personId").value="";if(!term){$("#suggestions").innerHTML="";return}searchTimer=setTimeout(async()=>{try{const people=await api("/api/people/search?q="+encodeURIComponent(term));$("#suggestions").innerHTML=people.map(p=>`<div class="suggestion" data-id="${p.id}" data-name="${esc(p.full_name)}" data-phone="${esc(p.phone)}">${esc(p.full_name)} — ${esc(p.phone)}</div>`).join("")||'<div class="suggestion">فردی پیدا نشد.</div>';document.querySelectorAll(".suggestion[data-id]").forEach(el=>el.onclick=()=>{$("#personId").value=el.dataset.id;$("#personSearch").value=el.dataset.name+" — "+el.dataset.phone;$("#suggestions").innerHTML=""})}catch(e){toast(e.message)}},220)});
 $("#debtForm").addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.target);if(!f.get("personId"))return toast("ابتدا یک فرد را از پیشنهادها انتخاب کنید.");try{await api("/api/debts",{method:"POST",body:JSON.stringify({personId:f.get("personId"),eventId:f.get("eventId"),amount:f.get("amount"),note:f.get("note")})});toast("بدهی ثبت شد");e.target.reset();$("#personId").value="";await loadAdmin()}catch(err){toast(err.message)}});

@@ -65,6 +65,25 @@ async function initDb() {
   // Migrations for databases created by earlier versions.
   await pool.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`UPDATE people SET is_admin=(role='admin') WHERE is_admin=FALSE AND role='admin'`);
+
+  // Canonicalize phone numbers already stored by older versions. Persian and
+  // Arabic-Indic digits become English digits, and separators are removed.
+  // This makes old records match new entries regardless of the keyboard used.
+  const existingPhones = await pool.query(`SELECT id, phone FROM people`);
+  for (const person of existingPhones.rows) {
+    const canonicalPhone = phoneNorm(person.phone);
+    if (!canonicalPhone || canonicalPhone === person.phone) continue;
+    const conflict = await pool.query(
+      `SELECT id FROM people WHERE phone=$1 AND id<>$2 LIMIT 1`,
+      [canonicalPhone, person.id]
+    );
+    if (conflict.rowCount) {
+      console.warn(`Phone normalization skipped for person ${person.id}: canonical number already belongs to person ${conflict.rows[0].id}`);
+      continue;
+    }
+    await pool.query(`UPDATE people SET phone=$1 WHERE id=$2`, [canonicalPhone, person.id]);
+  }
+
   await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_legacy BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS events_single_legacy_idx ON events(is_legacy) WHERE is_legacy=TRUE`);
   await pool.query(`INSERT INTO events(title,event_date,default_amount,description,is_legacy,active)

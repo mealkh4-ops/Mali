@@ -1,17 +1,18 @@
 {
-  "name": "bedehk-aran",
+  "name": "samaneh-mali-paygah",
   "version": "1.0.0",
   "private": true,
-  "description": "سامانه مدیریت بدهی اردوها و برنامه‌ها",
+  "description": "سامانه مالی پایگاه برای مدیریت برنامه‌ها و بدهی‌ها",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed-admin": "node scripts/seed-admin.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "jalali-moment": "^3.3.11",
     "bcryptjs": "^2.4.3",
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.4.7",

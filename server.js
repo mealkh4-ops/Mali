@@ -52,7 +52,11 @@ app.use(session({
 }));
 
 app.use(express.static(path.join(__dirname, "public")));
+function toJalali(date) {
+  if (!date) return null;
 
+  return moment(date).locale('fa').format('jYYYY/jMM/jDD');
+}
 app.use("/api/auth/login", rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 12,
